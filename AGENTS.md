@@ -158,3 +158,38 @@ and `docs/validation.md`. Update
   pushes to `main`.
 - The Sarabande case study in [the report guide](docs/report.md) describes the
   real-audio check and its remaining limitations.
+
+## Audio transcription runs (Dorico)
+
+When asked to transcribe a recording into a new Dorico project, follow the
+`dorico-audio-transcription` skill (`.agents/skills/`) and keep all run files
+under `runs/<name>/` — never touch existing audio, `.dorico` projects, or
+unrelated repo files. Debugging and execution notes from a real run
+(Windows 11, Dorico Pro 6.2.50) are in that skill; the essentials:
+
+- **Use the Dorico Maestro MCP server** (not `dorico-mcp-server`, which fails
+  against Dorico 6.2). Remote Control must be on in Dorico Preferences → Remote
+  (port 4560) and a project must be open. Don't probe the port from the agent
+  sandbox — its loopback is isolated; trust `connect_to_dorico()`.
+- Install Maestro from the GitHub tarball with `uv pip install --python
+  <venv>\Scripts\python.exe https://github.com/romanstark/dorico-maestro/archive/refs/heads/main.tar.gz`.
+  Its launcher `.exe` embeds the venv path: create the venv on the real `C:\`
+  path (a mapped/sandbox drive such as `Z:` gives `uv trampoline failed to
+  canonicalize script path` in Studio). Never hand-patch that exe.
+- Copy `session_token.json` to the real `%APPDATA%\dorico-maestro\` if the
+  sandbox redirected `APPDATA`. After a fix, refresh the connector in Studio or
+  send one more message so the tools load.
+- `write_score`/`import_musicxml` need a real `parts` array; a placeholder key
+  gives `parts: at least one part is required`. For a full draft, write
+  MusicXML to disk (grand staff: treble staff 1, bass staff 2, `<backup>`
+  between voices) and call `import_musicxml(path)`. It creates a new flow and
+  raises **Flow Import Options** — confirm with computer use (click OK), then
+  double-click the new flow tile.
+- Record `Version N` in File → Project Info → Project → Other information
+  (`Ctrl+I`), Apply, Close, then save and confirm with `read_project_info`.
+- Write analysis as short scripts under `runs/<name>/` and run them via the
+  terminal; a single huge `python` call can hang. Save intermediate JSON/text.
+- Tempo: spectral-flux autocorrelation peaks at the eighth-note pulse (e.g.
+  0.3628 s → quarter 0.7256 s → 82.7 BPM); chroma self-similarity peaking at
+  8 quarters supports 4/4. Don't clamp dB spectra with `max(0, dB)` — it
+  zeroes the score.
