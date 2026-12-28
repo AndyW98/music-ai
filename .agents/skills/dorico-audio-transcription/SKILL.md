@@ -7,13 +7,19 @@ description: Transcribe a supplied audio recording into a new editable Dorico sc
 
 Produce a new Dorico project whose notes, voices, rhythm, and staff layout are defensible from the supplied audio. For an audio-only task, keep published scores out of the drafting loop and consult them only afterward if the user requests an independent check. Prefer this repository's `compare.py` CLI and an available Dorico integration; do not add services or transcription software as part of an ordinary run.
 
-## Hindsight long-term memory
+## Long-term memory (Obsidian Memory vault)
 
-Use Hindsight by default when it is configured and reachable. At the start of each run, check for Hindsight MCP `recall`/`retain` tools. If they are not exposed, check a configured endpoint through an available MCP client. Use the configured music bank; the original setup used case-sensitive `Music`. Read [Hindsight connection and memory use](references/hindsight.md) when the tools are absent or when recording a new finding.
+The user's Obsidian **Memory** vault is the default long-term memory for this workflow, reached through the Obsidian MCP tools (`vault_list`, `vault_read`, `vault_append`, `vault_patch`). Read [Obsidian memory use](references/obsidian.md) for the exact calls, the version/`ifMatch` behaviour, and what to record.
 
-Recall relevant project preferences, current workflow state, prior failure modes, and transcription-method references before planning a pass. Query for the recording or texture at hand, and distinguish verified past results from hypotheses. Memory is a lead for research, not proof: check current CLI/Dorico behavior and authoritative source links before relying on it. A previous score, reference edition, or score-derived transcription recalled from memory must **not** supply pitches or rhythms to an audio-only draft.
+At the start of each run, list the vault and read the note for this recording plus the shared bug log (`Transcription bugs and fixes.md`). Recall the workflow-created project path and Project Info version, audio provenance, tempo/meter/key findings, the latest comparison and detector-check numbers with their limits, open questions, and bugs already hit on this material. Distinguish verified results from hypotheses. Memory is a lead, not proof: check current CLI/Dorico behaviour before relying on it. A previous score, reference edition, or score-derived transcription recalled from memory must **not** supply pitches or rhythms to an audio-only draft.
 
-After a meaningful verified revision or research finding, retain a concise record in the configured music bank: the workflow-created project path and Project Info version, audio-only provenance, settings, render/report paths, measured result with its limits, unresolved discrepancies, and source links for researched methods. Update or qualify stale findings instead of repeating unverified claims. If Hindsight cannot be reached, continue the transcription and state that the run's new findings were not saved to long-term memory. Do not install or reconfigure Hindsight as part of a transcription run.
+After a meaningful verified revision or research finding, append a dated record to the recording's note: the workflow-created project path and Project Info version, audio-only provenance, settings, render/report paths, measured result with its limits, unresolved discrepancies, and source links for researched methods. Update or qualify stale findings instead of repeating them.
+
+**When a bug appears**, once the cause and fix are verified, append an entry to `Transcription bugs and fixes.md` in the vault: symptom (with numbers), cause, fix, the rule or check that would have caught it, and where the fixed version lives. That log is how later runs avoid the same defect — a malformed measure, a wrong `<backup>` duration, an alignment that latched a spurious offset, an instrument preset that does not cover the written range, a stale cache.
+
+If the vault cannot be reached (Obsidian not running, or the MCP endpoint unreachable), ask the user to start Obsidian and retry once. If it is still unavailable, continue the transcription without memory and state in the final report that the run's findings and bugs were not saved to long-term memory, and where they are on disk. Do not create a vault or change Obsidian settings as part of a transcription run.
+
+Hindsight is optional and secondary: use it only when it is configured and reachable and the Obsidian vault is not, following [Hindsight connection and memory use](references/hindsight.md).
 
 ## Start the run
 
@@ -64,6 +70,14 @@ These are hard-won from a real run (Windows 11, Dorico Pro 6.2.50, Unsloth Studi
 
 - `Ctrl+I` opens **Project Info**; select the **Project** entry, click **Other information**, replace the text with `Version N`, click **Apply**, then **Close**.
 - The MCP `save` call can be deduplicated if identical to the previous one — after changing Project Info, call `save` again and confirm the on-disk `other_info` with `read_project_info`.
+
+### Obsidian memory in practice
+
+- The Obsidian MCP tools return "Obsidian is not reachable" until the app is running with the Memory vault open. Ask the user to start it and retry once; it has come back a few turns later without further action.
+- `vault_append` / `vault_patch` need the file's current `version` as `ifMatch`. Obsidian re-indexes on its own and bumps the version, so an `ifMatch` mismatch means re-read and re-apply — not a lost note.
+- `vault_patch` on a frontmatter key with `value` replaces that key; use it to keep `updated` and `last-pass` current after an append.
+- Record numbers exactly as the report gives them (F1, precision, recall, matched/unmatched, dBFS, seconds). A later run comparing its own result against a vague note cannot tell whether it improved.
+- Keep the bug log in its own note, `Transcription bugs and fixes.md`, one entry per bug: symptom, cause, fix, rule for next time, where the fixed version lives.
 
 ### Analysis tips that mattered
 
