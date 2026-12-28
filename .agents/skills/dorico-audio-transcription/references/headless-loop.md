@@ -9,6 +9,24 @@ pure-Python render of the MusicXML, and Dorico is only the final check.
 .\venv\Scripts\python.exe .agents/skills/dorico-audio-transcription/scripts/transcribe.py runs/<name> --report both
 ```
 
+**Every transcription gets its own run folder, `runs/<name>/`** — one folder
+per recording, named for it (`runs/lumiere-run1/`, `runs/pokemon-run1/`).
+Everything the run produces goes there and nowhere else:
+
+```
+runs/<name>/
+  reference.wav        the recording, mono 44.1 kHz
+  stems/               vocals.wav drums.wav bass.wav other.wav (HTDemucs)
+  notes.json           Basic Pitch note candidates per stem
+  draft.musicxml       the MusicXML draft
+  render/              per-part WAV + events CSV from compare.py render
+  run.json             stage state, so a re-run skips what is done
+  report.md / .html    the report to read
+```
+
+Never put two recordings in one folder. `/runs/` is git-ignored, so nothing in
+a run folder is committed; keep the findings in Obsidian memory instead.
+
 It runs every stage whose inputs exist, skips stages already recorded in
 `<run>/run.json`, and writes `report.md` and `report.html` in the run folder.
 `--report md` (default) or `--report html` picks one format; `--no-report` skips

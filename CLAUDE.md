@@ -16,7 +16,8 @@ Use the `dorico-audio-transcription` skill in `.agents/skills/`; its
 launcher exe works, `write_score`/`import_musicxml` need a real `parts` array,
 MusicXML imports land as a new flow behind the **Flow Import Options** dialog
 (confirm with computer use), record `Version N` in Project Info, and keep all
-run files under `runs/<name>/`.
+run files in the recording's own `runs/<name>/` folder — one folder per
+transcription, never two recordings in one folder. `/runs/` is git-ignored.
 
 Long-term memory is the user's Obsidian `Memory` vault (read the recording's
 note and `Transcription bugs and fixes.md` at the start of a run; append

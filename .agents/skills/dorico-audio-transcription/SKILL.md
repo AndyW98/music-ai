@@ -24,7 +24,7 @@ Hindsight is optional and secondary: use it only when it is configured and reach
 ## Start the run
 
 1. Resolve the source recording and locate this `music-ai` checkout ([repository](https://github.com/AndyW98/music-ai)); verify its current commands from `compare.py --help`, `compare.py render --help` and `docs/usage.md`. Inspect available Dorico/Maestro tools; Maestro is optional and may not be connected in a new chat. Check `studio_status` for the Unsloth Studio audio model (HTDemucs, `separate`) if the recording is a mix and separation may help — see [stem separation](references/separation.md). Use an available Windows computer-use capability for Dorico GUI work when needed.
-2. Treat original audio and all Dorico projects that predate this workflow as read-only, including an already-open blank project. At the start of a run, create one new run folder and one new Dorico project. Edit only that workflow-created project through subsequent iterations; do not create a new project for each pass. If resuming a prior run, verify which project this workflow created before editing it. Keep each exported WAV and comparison report in a new location. Never overwrite or delete the input audio or any pre-existing project.
+2. **Every transcription gets its own run folder, `runs/<name>/`** — one folder per recording, named for it (`runs/lumiere-run1/`, `runs/pokemon-run1/`). Everything the run produces goes there: `reference.wav`, `stems/`, `notes.json`, `draft.musicxml`, `render/`, `run.json`, `report.md`/`report.html`. Never put two recordings in one folder. `/runs/` is git-ignored, so a run folder is never committed. Treat original audio and all Dorico projects that predate this workflow as read-only, including an already-open blank project. At the start of a run, create the one new run folder and one new Dorico project. Edit only that workflow-created project through subsequent iterations; do not create a new project for each pass. If resuming a prior run, verify which project this workflow created before editing it. Keep each exported WAV and comparison report in a new location. Never overwrite or delete the input audio or any pre-existing project.
 3. Keep sheet music and other transcriptions out of the inference loop. Document the audio source, any conversion, and which drafts were derived solely from audio. A score reference can be used afterward for an independent accuracy check only.
 
 ## The workflow, end to end
@@ -40,7 +40,7 @@ it. Tune the MusicXML against the stems with `compare.py render`, and bring in
 Dorico only for the final check.
 
 **One command runs the loop.** `scripts/transcribe.py` in this skill does every
-stage and writes a report:
+stage and writes a report. Give it the run folder for this recording:
 
 ```powershell
 $t = ".agents/skills/dorico-audio-transcription/scripts/transcribe.py"

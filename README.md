@@ -131,13 +131,17 @@ Full list with versions: [docs/dependencies.md](docs/dependencies.md).
 
 ## Tune a score without Dorico
 
+Each transcription keeps its own run folder, `runs/<name>/`, with everything it
+produces (`reference.wav`, `stems/`, `notes.json`, `draft.musicxml`, `render/`,
+`run.json`, `report.md`). `/runs/` is git-ignored.
+
 `compare.py render` turns a `score-partwise` MusicXML file into WAV files with
 additive synthesis: one WAV and one events CSV per part, a mix, and a
 `render.json` manifest. It needs no Dorico or MuseScore and takes about 3 s for
 a four-minute score.
 
 ```powershell
-.\.venv\Scripts\python.exe compare.py render draft.musicxml --output runs/name/render
+.\.venv\Scripts\python.exe compare.py render runs/name/draft.musicxml --output runs/name/render
 .\venv\Scripts\python.exe compare.py check <render>/draft-soprano.wav <render>/draft-soprano-events.csv
 .\venv\Scripts\python.exe compare.py runs/name/stems/vocals.wav <render>/draft-soprano.wav --event-map <render>/draft-soprano-events.csv
 ```

@@ -308,6 +308,12 @@ $py = ".\venv\Scripts\python.exe"
 & $py $t runs/name --report both     # analysis, notes, draft, render, compare, report
 ```
 
+**Every transcription gets its own run folder, `runs/<name>/`** — one folder
+per recording, named for it. Everything the run produces goes there and
+nowhere else: `reference.wav`, `stems/`, `notes.json`, `draft.musicxml`,
+`render/`, `run.json`, `report.md`/`report.html`. Never put two recordings in
+one folder. `/runs/` is git-ignored.
+
 It writes `runs/name/report.md` and `report.html`. State lives in
 `runs/name/run.json`, so a re-run skips stages already done. `--skip` drops a
 stage, `--force` redoes one, `--include`/`--exclude` select report sections

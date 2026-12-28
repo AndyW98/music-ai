@@ -18,4 +18,6 @@ For a **mixed recording** (voice plus instruments) the skill separates stems fir
 
 The skill tunes the MusicXML **before** Dorico: `compare.py render` synthesizes a score to WAV without Dorico (about 3 s for a four-minute score), `compare.py check` gives the detector ceiling on that render, and `compare.py` compares each rendered part with its own stem. Only when the score is close does the MusicXML go into Dorico for the final export and comparison. `scripts/transcribe.py` runs all of that in one command and writes a Markdown or HTML report. The full procedure is in the skill's `references/headless-loop.md`, and the commands are in [Run a comparison](usage.md#tune-a-score-without-dorico).
 
+Every transcription gets its own run folder, `runs/<name>/`, holding everything that run produces (`reference.wav`, `stems/`, `notes.json`, `draft.musicxml`, `render/`, `run.json`, `report.md`/`report.html`). One folder per recording, never two in one folder. `/runs/` is git-ignored, so nothing in a run folder is committed.
+
 Dorico Maestro supplies optional MCP controls for Dorico; this repository supplies the comparison CLI and skill instructions. Voice can start or steer a Codex task in the desktop app when available for your account, but the local skill and MCP connection must be usable by that Codex task.

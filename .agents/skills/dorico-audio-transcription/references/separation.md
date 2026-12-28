@@ -8,7 +8,9 @@ This is optional. A solo instrument or a clean single line does not need it — 
 
 ## The loop (tested end to end, sandbox level low)
 
-All of this is one command, `scripts/transcribe.py`:
+Everything belongs in the recording's own run folder, `runs/<name>/` — one folder per
+transcription (`/runs/` is git-ignored). All of this is one command,
+`scripts/transcribe.py`:
 
 ```powershell
 # 1. register the recording and print the input_id

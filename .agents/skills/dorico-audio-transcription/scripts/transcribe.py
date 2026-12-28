@@ -3,6 +3,12 @@
 
     python transcribe.py runs/<name> --report html
 
+Every transcription gets its own run folder, ``runs/<name>/`` — one folder per
+recording, named for it (``runs/lumiere-run1/``, ``runs/pokemon-run1/``).
+Everything the run produces goes there: ``reference.wav``, ``stems/``,
+``notes.json``, ``draft.musicxml``, ``render/``, ``run.json`` and the report.
+Never put two recordings in one folder. ``/runs/`` is git-ignored.
+
 Runs every stage it can and writes one human-readable report (``report.md``
 and/or ``report.html``) next to the run files. State lives in
 ``<run>/run.json``, so a re-run skips stages already done and ``--force``
@@ -1005,7 +1011,8 @@ def main() -> None:
         formatter_class=argparse.RawDescriptionHelpFormatter,
         epilog="Stages run by default when their inputs exist; use --skip to drop one.\n"
                "Report sections: %s" % ", ".join(SECTIONS))
-    parser.add_argument("run", help="run folder, e.g. runs/<name>")
+    parser.add_argument("run", help="this transcription's own folder, e.g. runs/<name> "
+                                     "(one folder per recording)")
     parser.add_argument("--url", help="YouTube (or other) URL to download and convert")
     parser.add_argument("--audio", help="existing audio file to convert to reference.wav")
     parser.add_argument("--yt-dlp", help="path to yt-dlp (default: on PATH)")

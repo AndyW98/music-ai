@@ -155,10 +155,10 @@ outputs.
 
 - **Input audio and Dorico projects are read-only.** Never write to the user's
   audio files or `.dorico` projects. Every output is a new file. Tests assert inputs are byte-for-byte unchanged.
-- Recordings, Dorico projects, caches, reports and samples are git-ignored
-  (`*.wav`, `*.ogg`, `*.flac`, `*.dorico`, `/work/`, `/outputs/`, `/samples/`,
-  `/site/`). Do not commit them. Tests generate their audio at run time with
-  `tests/sample_audio.py`.
+- Recordings, Dorico projects, caches, reports, transcription runs and samples
+  are git-ignored (`*.wav`, `*.ogg`, `*.flac`, `*.dorico`, `/runs/`, `/work/`,
+  `/outputs/`, `/samples/`, `/site/`). Do not commit them. Tests generate their
+  audio at run time with `tests/sample_audio.py`.
 - When reviewing results, read `comparison.md` first. Open `comparison.json`
   only when the detail is needed, because it is much larger.
 - The numeric thresholds above are also documented in `docs/how-it-works.md`,
@@ -186,9 +186,13 @@ Compare each part with **its own stem**, never with the mix. Full procedure:
 
 
 When asked to transcribe a recording into a new Dorico project, follow the
-`dorico-audio-transcription` skill (`.agents/skills/`) and keep all run files
-under `runs/<name>/` — never touch existing audio, `.dorico` projects, or
-unrelated repo files. Debugging and execution notes from a real run
+`dorico-audio-transcription` skill (`.agents/skills/`). **Every transcription
+gets its own folder, `runs/<name>/`** — one folder per recording, named for it
+(`runs/lumiere-run1/`, `runs/pokemon-run1/`). Put everything that run produces
+there: `reference.wav`, `stems/`, `notes.json`, `draft.musicxml`, `render/`,
+`run.json`, `report.md`/`report.html`. Never mix two recordings in one folder,
+and never touch existing audio, `.dorico` projects, or unrelated repo files.
+`/runs/` is git-ignored, so nothing in a run folder is committed. Debugging and execution notes from a real run
 (Windows 11, Dorico Pro 6.2.50) are in that skill; the essentials:
 
 - **Long-term memory is the user's Obsidian `Memory` vault** (Obsidian MCP

@@ -8,5 +8,6 @@ __pycache__/
 *.ogg
 *.flac
 *.dorico
+/runs/
 /site/
 /samples/
