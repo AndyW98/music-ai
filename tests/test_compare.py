@@ -1237,3 +1237,218 @@ class TestNotationHandoff:
         assert result["alignment"]["method"] == "phrase" and result["alignment"]["max_drift_s"] == .5
         np.testing.assert_allclose([e["warped_onset_ms"] for e in result["events"]], [0, 40, -30], atol=10.5)
         assert result["diagnostics"]["f1_variants"]["strict"] == 1
+
+
+# --------------------------------------------------------------------------- musicxml render
+
+
+SCORE_XML = """<?xml version="1.0" encoding="UTF-8"?>
+<score-partwise version="4.0">
+<part-list><score-part id="P1"><part-name>Soprano</part-name></score-part></part-list>
+<part id="P1">
+<measure number="1">
+<attributes><divisions>2</divisions><time><beats>4</beats><beat-type>4</beat-type></time></attributes>
+<direction><sound tempo="120"/></direction>
+<note><pitch><step>A</step><octave>4</octave></pitch><duration>4</duration><voice>1</voice></note>
+<note><pitch><step>C</step><octave>5</octave></pitch><duration>2</duration><voice>1</voice></note>
+<note><pitch><step>E</step><octave>5</octave></pitch><duration>2</duration><voice>1</voice></note>
+</measure>
+<measure number="2">
+<note><rest/><duration>4</duration><voice>1</voice></note>
+<note><pitch><step>D</step><alter>1</alter><octave>5</octave></pitch><duration>2</duration><voice>1</voice></note>
+<note><pitch><step>D</step><alter>1</alter><octave>5</octave></pitch><duration>2</duration><voice>1</voice></note>
+</measure>
+</part>
+</score-partwise>
+"""
+
+
+def score_file(tmp_path, text=SCORE_XML, name="score.musicxml"):
+    path = tmp_path / name
+    path.write_text(text, encoding="utf-8")
+    return path
+
+
+class TestMusicXmlRender:
+    def test_parts_tempo_and_times(self, tmp_path):
+        parts, tempo = compare.musicxml_parts(score_file(tmp_path))
+        assert [p["name"] for p in parts] == ["Soprano"]
+        assert tempo == [(0., 120.)]
+        notes = parts[0]["notes"]
+        assert [n["pitch"] for n in notes] == [69, 72, 76, 75, 75]
+        # divisions=2, 120 bpm: a quarter note is 0.5 s
+        assert [round(n["start_q"], 3) for n in notes] == [0, 2, 3, 6, 7]
+        assert notes[0]["bar"] == 1 and notes[0]["beat"] == 1.
+        assert notes[3]["bar"] == 2 and notes[3]["beat"] == 3.
+
+    def test_seconds_follow_a_tempo_change(self):
+        tempo = [(0., 60.), (2., 120.)]
+        assert compare.seconds_at(tempo, 0) == 0
+        assert compare.seconds_at(tempo, 2) == pytest.approx(2.)  # 2 quarters at 60 bpm
+        assert compare.seconds_at(tempo, 4) == pytest.approx(3.)  # + 2 quarters at 120 bpm
+
+    def test_backup_voices_share_the_measure(self, tmp_path):
+        xml = SCORE_XML.replace(
+            "</measure>\n<measure number=\"2\">",
+            "<backup><duration>8</duration></backup>"
+            "<note><pitch><step>A</step><octave>2</octave></pitch><duration>4</duration><voice>2</voice></note>"
+            "<note><pitch><step>C</step><octave>3</octave></pitch><duration>4</duration><voice>2</voice></note>"
+            "</measure>\n<measure number=\"2\">", 1)
+        parts, _ = compare.musicxml_parts(score_file(tmp_path, xml))
+        notes = parts[0]["notes"]
+        assert [(n["pitch"], round(n["start_q"], 3)) for n in notes if n["pitch"] < 60] == [
+            (45, 0), (48, 2)]
+
+    def test_chord_notes_share_the_previous_onset(self, tmp_path):
+        xml = SCORE_XML.replace(
+            "<note><pitch><step>C</step><octave>5</octave></pitch><duration>2</duration><voice>1</voice></note>",
+            "<note><pitch><step>C</step><octave>5</octave></pitch><duration>2</duration><voice>1</voice></note>"
+            "<note><chord/><pitch><step>G</step><octave>5</octave></pitch><duration>2</duration><voice>1</voice></note>")
+        parts, _ = compare.musicxml_parts(score_file(tmp_path, xml))
+        chord = [n for n in parts[0]["notes"] if n["pitch"] in (72, 79)]
+        assert [(n["pitch"], round(n["start_q"], 3)) for n in chord] == [(72, 2.), (79, 2.)]
+
+    def test_tied_notes_merge(self, tmp_path):
+        xml = SCORE_XML.replace(
+            "<note><pitch><step>C</step><octave>5</octave></pitch><duration>2</duration><voice>1</voice></note>",
+            "<note><pitch><step>C</step><octave>5</octave></pitch><duration>2</duration><voice>1</voice>"
+            "<tie type=\"start\"/></note>"
+            "<note><pitch><step>C</step><octave>5</octave></pitch><duration>2</duration><voice>1</voice>"
+            "<tie type=\"stop\"/></note>")
+        parts, _ = compare.musicxml_parts(score_file(tmp_path, xml))
+        tied = [n for n in parts[0]["notes"] if n["pitch"] == 72]
+        assert len(tied) == 1 and tied[0]["end_q"] - tied[0]["start_q"] == pytest.approx(2.)
+
+    def test_short_measure_is_reported(self, tmp_path):
+        # drop the last note of bar 1: the bar then sums to 3 quarters, not 4
+        xml = SCORE_XML.replace(
+            "<note><pitch><step>E</step><octave>5</octave></pitch><duration>2</duration><voice>1</voice></note>",
+            "", 1)
+        score = compare.render_score(score_file(tmp_path, xml))
+        assert score["measure_problems"] == [{"bar": 1, "expected_q": 4., "got_q": 3.}]
+
+    def test_well_formed_score_has_no_measure_problems(self, tmp_path):
+        assert compare.render_score(score_file(tmp_path))["measure_problems"] == []
+
+    def test_no_notes_is_a_value_error(self, tmp_path):
+        xml = SCORE_XML.split("<part id=")[0] + "</score-partwise>"
+        with pytest.raises(ValueError, match="No notes"):
+            compare.musicxml_parts(score_file(tmp_path, xml))
+
+    def test_unreadable_xml_is_a_value_error(self, tmp_path):
+        with pytest.raises(ValueError, match="Cannot read MusicXML"):
+            compare.musicxml_parts(score_file(tmp_path, "<score-partwise>", "broken.musicxml"))
+
+    def test_not_score_partwise_is_a_value_error(self, tmp_path):
+        with pytest.raises(ValueError, match="not a score-partwise"):
+            compare.musicxml_parts(score_file(tmp_path, "<score-timewise/>", "wrong.musicxml"))
+
+    def test_synthesize_peaks_and_length(self):
+        notes = [{"start_s": 0., "end_s": .5, "pitch": 69}, {"start_s": .5, "end_s": 1., "pitch": 72}]
+        audio = compare.synthesize(notes, 1.5)
+        assert len(audio) == int(round(1.5 * compare.RENDER_RATE))
+        assert np.max(np.abs(audio)) == pytest.approx(compare.RENDER_PEAK, abs=1e-6)
+        assert np.max(np.abs(audio[-1000:])) == 0  # silent after the last note
+
+    def test_synthesize_dips_repeated_pitches(self):
+        notes = [{"start_s": 0., "end_s": .5, "pitch": 69}, {"start_s": .5, "end_s": 1., "pitch": 69}]
+        assert compare.repeated_boundaries(notes) == [.5]
+        audio = compare.synthesize(notes, 1.2)
+        middle = int(round(.5 * compare.RENDER_RATE))
+        before = np.sqrt(np.mean(audio[middle - 8000:middle - 6000] ** 2))
+        at = np.sqrt(np.mean(audio[middle - 400:middle + 400] ** 2))
+        assert at < before * .5  # a clear level dip at the boundary
+
+    def test_render_score_adds_seconds_and_tail(self, tmp_path):
+        score = compare.render_score(score_file(tmp_path))
+        notes = score["parts"][0]["notes"]
+        assert [round(n["start_s"], 3) for n in notes] == [0, 1., 1.5, 3., 3.5]
+        assert score["end_s"] == pytest.approx(4. + compare.RENDER_TAIL_S)
+
+    def test_render_events_are_event_map_rows(self, tmp_path):
+        score = compare.render_score(score_file(tmp_path))
+        rows = compare.render_events(score["parts"][0])
+        # 4 divisions at divisions=2 is two quarter notes, 1.0 s at 120 bpm
+        assert rows[0] == {"time_s": 0., "pitch": 69, "duration_s": 1., "bar": 1, "beat": 1.,
+                           "part": "Soprano", "voice": "1"}
+        import csv as _csv
+        path = tmp_path / "events.csv"
+        with path.open("w", newline="", encoding="utf-8") as target:
+            writer = _csv.DictWriter(target, list(rows[0]))
+            writer.writeheader()
+            writer.writerows(rows)
+        # the rows survive a round trip through the CSV event map reader
+        assert len(compare.csv_events(path)) == 5
+
+    def test_render_detects_every_written_note(self, tmp_path):
+        """The point of the renderer: the detector recovers the written notes exactly."""
+        score = compare.render_score(score_file(tmp_path))
+        audio = compare.synthesize(score["parts"][0]["notes"], score["end_s"])
+        path = tmp_path / "render.wav"
+        soundfile.write(path, audio, compare.RENDER_RATE, subtype="PCM_16")
+        rate, samples = compare.read_audio(path)
+        mono = samples if samples.ndim == 1 else samples.mean(axis=1)
+        frames, hop = compare.track(mono, rate, 0., score["end_s"])
+        notes = compare.segment(frames, hop, score["end_s"])
+        events = compare.render_events(score["parts"][0])
+        for event in events:
+            event["end_s"] = event["time_s"] + event["duration_s"]
+        check = compare.check_detector(notes, events, compare.match_written(notes, events))
+        assert check["missed_count"] == 0 and check["merged_count"] == 0
+        assert check["extra_count"] == 0 and check["split_count"] == 0
+        assert check["matched"] == 5
+
+
+class TestRenderCommandLine:
+    def test_writes_wavs_events_and_manifest(self, tmp_path):
+        source = score_file(tmp_path)
+        proc = run_cli("render", source, "--output", tmp_path / "out", cwd=tmp_path)
+        assert proc.returncode == 0, proc.stderr
+        folder = Path(proc.stdout.strip().splitlines()[-1])
+        assert folder.parent == tmp_path / "out" and folder.name.startswith("render-")
+        names = sorted(p.name for p in folder.iterdir())
+        assert names == ["render.json", "score-mix.wav", "score-soprano-events.csv",
+                         "score-soprano.wav"]
+        manifest = json.loads((folder / "render.json").read_text(encoding="utf-8"))
+        assert manifest["score"] == "score.musicxml" and manifest["gap_s"] == compare.RENDER_GAP_S
+        assert manifest["parts"][0]["notes"] == 5
+        assert manifest["files"] == {"mix": "score-mix.wav", "P1": "score-soprano.wav"}
+
+    def test_check_scores_the_render_against_its_own_events(self, tmp_path):
+        proc = run_cli("render", score_file(tmp_path), "--output", tmp_path / "out", cwd=tmp_path)
+        folder = Path(proc.stdout.strip().splitlines()[-1])
+        check = run_cli("check", folder / "score-soprano.wav", folder / "score-soprano-events.csv",
+                        "--output", tmp_path / "out", cwd=tmp_path)
+        assert check.returncode == 0, check.stderr
+        report = json.loads((Path(check.stdout.strip()).parent / "detector-check.json")
+                            .read_text(encoding="utf-8"))
+        result = report["detector_check"]
+        assert result["matched"] == 5 and result["f1"] == 1.
+
+    def test_gap_and_end_options(self, tmp_path):
+        proc = run_cli("render", score_file(tmp_path), "--gap", .1, "--end", 6, "--output",
+                       tmp_path / "out", cwd=tmp_path)
+        folder = Path(proc.stdout.strip().splitlines()[-1])
+        manifest = json.loads((folder / "render.json").read_text(encoding="utf-8"))
+        assert manifest["gap_s"] == .1 and manifest["end_s"] == 6
+        info = soundfile.info(folder / "score-soprano.wav")
+        assert info.frames == int(round(6 * compare.RENDER_RATE))
+
+    @pytest.mark.parametrize("args, message", [
+        (["--gap", -0.1], "--gap must be 0 or more"),
+        (["--gap", 1], "--gap must be 0 or more"),
+        (["--end", 0], "--end must be more than 0"),
+        (["--end", "nan"], "--end must be more than 0"),
+    ])
+    def test_bad_arguments_exit_2(self, tmp_path, args, message):
+        proc = run_cli("render", score_file(tmp_path), "--output", tmp_path / "out", *args, cwd=tmp_path)
+        assert proc.returncode == 2 and message in proc.stderr
+        assert not (tmp_path / "out").exists()
+
+    def test_missing_file_exits_2(self, tmp_path):
+        proc = run_cli("render", tmp_path / "nope.musicxml", "--output", tmp_path / "out", cwd=tmp_path)
+        assert proc.returncode == 2 and "Render failed:" in proc.stderr
+
+    def test_render_help_lists_options(self, tmp_path):
+        proc = run_cli("render", "--help", cwd=tmp_path)
+        assert proc.returncode == 0 and "--gap" in proc.stdout and "--end" in proc.stdout

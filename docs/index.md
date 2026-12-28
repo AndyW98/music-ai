@@ -13,6 +13,11 @@ It also scores how many notes match, writes loudness-matched copies for A/B
 listening, and can export the recording's notes as MIDI for a first Dorico
 draft.
 
+`compare.py render score.musicxml` turns a MusicXML score into WAV files
+without Dorico, so a transcription can be tuned against the recording before
+the Dorico export. `compare.py check` scores the note detector on a render
+whose written notes are known.
+
 It runs locally with Python and a few well-known audio libraries. It does **not** need Dorico,
 and it never opens or edits a score. Your audio files are only read.
 

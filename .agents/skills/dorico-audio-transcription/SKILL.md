@@ -1,6 +1,6 @@
 ---
 name: dorico-audio-transcription
-description: Transcribe a supplied audio recording into a new editable Dorico score, then iteratively compare Dorico exports with the recording using the local music-ai tool. Use for audio-to-score work, including readability and fidelity checks; not for score-only critique. For a mixed recording, separate stems first with Unsloth Studio's HTDemucs (generate_audio workflow "separate").
+description: Transcribe a supplied audio recording into a new editable Dorico score, tuning the MusicXML headlessly against the recording (compare.py render) before importing into Dorico and checking the real export. Use for audio-to-score work, including readability and fidelity checks; not for score-only critique. For a mixed recording, separate stems first with Unsloth Studio's HTDemucs (generate_audio workflow "separate").
 ---
 
 # Dorico audio transcription
@@ -23,27 +23,131 @@ Hindsight is optional and secondary: use it only when it is configured and reach
 
 ## Start the run
 
-1. Resolve the source recording and locate this `music-ai` checkout ([repository](https://github.com/AndyW98/music-ai)); verify its current commands from `compare.py --help` and `docs/usage.md`. Inspect available Dorico/Maestro tools; Maestro is optional and may not be connected in a new chat. Check `studio_status` for the Unsloth Studio audio model (HTDemucs, `separate`) if the recording is a mix and separation may help — see [stem separation](references/separation.md). Use an available Windows computer-use capability for Dorico GUI work when needed.
+1. Resolve the source recording and locate this `music-ai` checkout ([repository](https://github.com/AndyW98/music-ai)); verify its current commands from `compare.py --help`, `compare.py render --help` and `docs/usage.md`. Inspect available Dorico/Maestro tools; Maestro is optional and may not be connected in a new chat. Check `studio_status` for the Unsloth Studio audio model (HTDemucs, `separate`) if the recording is a mix and separation may help — see [stem separation](references/separation.md). Use an available Windows computer-use capability for Dorico GUI work when needed.
 2. Treat original audio and all Dorico projects that predate this workflow as read-only, including an already-open blank project. At the start of a run, create one new run folder and one new Dorico project. Edit only that workflow-created project through subsequent iterations; do not create a new project for each pass. If resuming a prior run, verify which project this workflow created before editing it. Keep each exported WAV and comparison report in a new location. Never overwrite or delete the input audio or any pre-existing project.
 3. Keep sheet music and other transcriptions out of the inference loop. Document the audio source, any conversion, and which drafts were derived solely from audio. A score reference can be used afterward for an independent accuracy check only.
 
-## Build a musically readable first draft
+## The workflow, end to end
 
-Inspect the recording's length, sections, texture, likely instruments, and whether it is a solo line or overlapping parts. The current `compare.py` pitch tracker follows one dominant pitch at a time; a multi-part score requires additional careful listening and available local analysis. Do not claim that the CLI alone separated instruments.
+```
+source audio -> reference.wav -> HTDemucs stems -> tempo/meter/key -> per-part MusicXML
+   -> compare.py render -> compare.py check (ceiling) -> compare.py stem vs part (accuracy)
+   -> edit MusicXML, loop -> import into Dorico -> export -> final comparison
+```
 
-**For a mixed recording (voice + instruments), separate it into stems first.** Unsloth Studio ships HTDemucs as the chat MCP tool `generate_audio(workflow="separate")`, which returns `vocals`, `drums`, `bass` and `other`. Register the recording with `scripts/register_input.py`, call `generate_audio(workflow="separate", source={"input_id": …})`, pull the stems with `scripts/fetch_stems.py`, and check they sum back to the reference with `scripts/verify_stems.py`. Then transcribe the **vocals** stem (melody) and the **bass** stem instead of the mix: the tracker on a mix flips octaves between the vocal line and the bass. A solo line needs no separation — go straight to `compare.py --midi`. Procedure, sandbox level and gotchas: [stem separation](references/separation.md).
+Dorico is slow and its exports are GUI-only, so the tuning loop does **not** use
+it. Tune the MusicXML against the stems with `compare.py render`, and bring in
+Dorico only for the final check. Full procedure and commands:
+[the headless loop](references/headless-loop.md).
 
-Estimate tempo, beat phase/downbeat, meter, pickups, and repetitions from the recording *before* quantizing note times. Compare plausible half/double-time interpretations; do not force the first audible sound onto beat one if the music has a pickup. Keep expressive timing separate from the notated grid. For a solo line, `compare.py` can generate a provisional MIDI from the recording; see [workflow commands](references/workflow.md). For polyphony, mark uncertain voices and notes rather than inventing a complete transcription.
+### 1. Source and stems
 
-Import into the project created for this run. Verify track order, instrument transposition, clefs, first measure, rests, ties, and a representative later passage visually. Check Dorico's import choices rather than trusting automatic track memory or General MIDI guesses. Put bass material on a bottom bass-clef staff when that is the intended layout.
+`yt-dlp` the recording (format 251) and `ffmpeg -ac 1 -ar 44100` it to
+`runs/<name>/reference.wav`. Inspect the recording's length, sections, texture,
+likely instruments, and whether it is a solo line or overlapping parts.
 
-## Render, compare, revise
+**For a mixed recording (voice + instruments), separate it into stems first.**
+Unsloth Studio ships HTDemucs as the chat MCP tool
+`generate_audio(workflow="separate")`, which returns `vocals`, `drums`, `bass`
+and `other`. Register the recording with `scripts/register_input.py`, call
+`generate_audio(workflow="separate", source={"input_id": …})`, pull the stems
+with `scripts/fetch_stems.py`, and check they sum back to the reference with
+`scripts/verify_stems.py`. Then transcribe the **vocals** stem (melody) and the
+**bass** stem instead of the mix: the tracker on a mix flips octaves between
+the vocal line and the bass. A solo line needs no separation — go straight to
+`compare.py --midi`. Procedure, sandbox level and gotchas:
+[stem separation](references/separation.md).
 
-In File > Project Info, select the **Project** entry and record `Version 1` in **Other information** before the first save. Dorico does not provide a dedicated automatically incrementing version field. Save this one new project under a unique name and export its actual Dorico WAV. Run `compare.py` with original audio first, Dorico export second. Use a MIDI/CSV event map from the **current Dorico score** when possible, select matching ranges, and use phrase alignment when timing drifts or repeats confuse pairings. Read `comparison.md` first; inspect JSON and level-matched excerpts only for specific discrepancies. Compare note identity, attack, duration, and score location, then listen to the source and render before changing notation. Treat loudness, timbre, reverb, and tuning separately from note errors. A flagged "missing" pitch may already be written but missed by the detector.
+### 2. Tempo, meter, key, beat phase
 
-Revise a short passage **in the same workflow-created Dorico project**. For each accepted revision, increment the version label in Project Info (`Version 2`, `Version 3`, ...), save the same project file, export a **new** WAV, and compare again. Do not increment for a rejected experiment or an analysis-only pass. Keep a change only when the score becomes more readable or evidence supports a musical correction; a single F1 or spectrum score is not proof of accuracy on polyphonic audio. Stop when the requested scope is covered and remaining discrepancies are documented, or when further passes lack a defensible improvement. Report the project path and current Project Info version, render/report files, what changed, what was checked, and unresolved uncertainty. Do not describe a draft as exact merely because its render sounds similar.
+Estimate tempo, beat phase/downbeat, meter, pickups, and repetitions from the
+recording *before* quantizing note times. Compare plausible half/double-time
+interpretations; do not force the first audible sound onto beat one if the
+music has a pickup. Keep expressive timing separate from the notated grid.
 
-Read [workflow commands](references/workflow.md) for the CLI handoff, Dorico import/export checks, and sources behind these decisions.
+- Tempo: spectral-flux autocorrelation, then a comb search over the period for
+  the phase. Check the **2:1 ambiguity**: whether the detected pulse is the
+  quarter or the eighth (accent autocorrelation at lag 1 vs lag 2), and
+  whether chord changes fall on bar lines. (Lumière: 0.3715 s pulse was the
+  eighth -> 80.75 BPM. Pokémon: 0.4138 s -> 145.0 BPM, phase 0.107 s.)
+- Meter: accent profile over 4 and 8 beats; chroma self-similarity at 4, 8, 16.
+- Key: chroma profile against the Krumhansl profiles.
+- Grid: measure the fraction of onsets within 50 ms at 16th and 32nd; pick the
+  coarsest grid that reaches ~100 %. A 16th at a slow tempo is often too coarse.
+
+### 3. Candidate notes
+
+Run Basic Pitch on the stems (`runs/<name>/run_basic_pitch.py`, via the
+unpacked `basic_pitch` + `onnxruntime` wheels in `runs/alicia-run1/pkgs`; needs
+Python <= 3.11, and the ONNX path works on 3.13). It gives raw note candidates
+per stem: vocals are monophonic and clean, bass is clean, `other` is dense and
+needs listening. For a solo line, `compare.py --midi` also works; see
+[workflow commands](references/workflow.md). For polyphony, mark uncertain
+voices and notes rather than inventing a complete transcription.
+
+### 4. Build the MusicXML, then tune it headlessly
+
+Write the MusicXML with a generator script under `runs/<name>/`, one part per
+stem. Run the **bar-sum validator** before importing anything: every voice in
+every measure sums to the bar length, `<backup>` equals the bar length, and
+quantised slots are strictly increasing. Then loop:
+
+```powershell
+# render the score to WAV without Dorico
+.\venv\Scripts\python.exe compare.py render runs/<name>/draft.musicxml --output runs/<name>/render
+# ceiling: does the detector recover the written notes?
+.\venv\Scripts\python.exe compare.py check <render>/draft-soprano.wav <render>/draft-soprano-events.csv
+# accuracy: the rendered part against its own stem
+.\venv\Scripts\python.exe compare.py runs/<name>/stems/vocals.wav <render>/draft-soprano.wav --event-map <render>/draft-soprano-events.csv
+```
+
+**Compare each part with its own stem, never with the mix.** Read
+`comparison.md` first; the pitch, onset and duration rows name the bars that
+are wrong, which map back to the generator. Edit, re-render, re-check.
+
+**Gate on the ceiling.** If `check` says the renderer recovers the written
+notes (F1 ~1.0), a low score against the stem is the transcription's fault.
+If the ceiling is low, the renderer's articulation (`--gap`) is the problem,
+not the score. On the Lumière draft the soprano part renders at F1 1.00 with
+0 boundary errors and the cello at 0.98; the remaining merges are repeated
+32nds at the same pitch, which get a level dip instead of a gap.
+
+### 5. Import into Dorico and finish
+
+Import the MusicXML into the project created for this run. Verify track order,
+instrument transposition, clefs, first measure, rests, ties, and a
+representative later passage visually. Check Dorico's import choices rather
+than trusting automatic track memory or General MIDI guesses. Put bass
+material on a bottom bass-clef staff when that is the intended layout.
+
+In File > Project Info, select the **Project** entry and record `Version 1` in
+**Other information** before the first save. Save this one new project under a
+unique name and export its actual Dorico WAV. Run `compare.py` with original
+audio first, Dorico export second. Use a MIDI/CSV event map from the **current
+Dorico score** when possible, select matching ranges, and use phrase alignment
+when timing drifts or repeats confuse pairings. Compare note identity, attack,
+duration, and score location, then listen to the source and render before
+changing notation. Treat loudness, timbre, reverb, and tuning separately from
+note errors. A flagged "missing" pitch may already be written but missed by
+the detector.
+
+Revise a short passage **in the same workflow-created Dorico project**. For
+each accepted revision, increment the version label in Project Info (`Version
+2`, `Version 3`, ...), save the same project file, export a **new** WAV, and
+compare again. Do not increment for a rejected experiment or an analysis-only
+pass. Keep a change only when the score becomes more readable or evidence
+supports a musical correction; a single F1 or spectrum score is not proof of
+accuracy on polyphonic audio. Stop when the requested scope is covered and
+remaining discrepancies are documented, or when further passes lack a
+defensible improvement. Report the project path and current Project Info
+version, render/report files, what changed, what was checked, and unresolved
+uncertainty. Do not describe a draft as exact merely because its render sounds
+similar.
+
+Read [workflow commands](references/workflow.md) for the CLI handoff, Dorico
+import/export checks, and sources behind these decisions, and
+[the headless loop](references/headless-loop.md) for the render-and-compare
+loop in detail.
 
 ## Execution and debugging notes
 
@@ -91,6 +195,33 @@ These are hard-won from a real run (Windows 11, Dorico Pro 6.2.50, Unsloth Studi
 - The sandbox redirects `HOME`/`USERPROFILE` to the repo, so `~/.unsloth` is not the real path; `scripts/studio_paths.py` recovers the real profile from the working directory. Override with `UNSLOTH_STUDIO_DIR` / `UNSLOTH_AUDIO_INPUTS` / `UNSLOTH_AUDIO_GALLERY`.
 - `curl` to loopback is refused by the terminal's command filter and `socket`/`urllib` can trip the python tool's code scanner — use `http.client` with a literal host for an HTTP probe. Terminal and python tool have different confinement; prefer the python tool for these file operations.
 - Stems are 44.1 kHz mono; resample to the reference's rate before comparing. `drums`/`bass` ≈ 0 means the track has no kit / little low end — do not invent those parts.
+
+### The headless render (`compare.py render`)
+
+- `compare.py render SCORE.musicxml` is pure Python (numpy + soundfile), takes
+  about 3 s for a 4-minute score, and needs no Dorico or MuseScore. It writes a
+  new `render-XXXX/` folder with `SCORE-mix.wav`, one `SCORE-<part>.wav` per
+  part, one `SCORE-<part>-events.csv` per part and `render.json`.
+- It reads `score-partwise` MusicXML only: `<divisions>`, `<backup>`,
+  `<forward>`, `<chord>`, ties, `<sound tempo>`; bar and beat come from the
+  measure and the time signature. A score-timewise file or one with no notes
+  is a `Render failed:` error, exit 2.
+- The synthesis is additive: a steady harmonic tone per note with a short
+  attack and release, peak normalised to 0.5. It measures score content, not
+  instrument sound. Level deltas against a stem are meaningless.
+- Each note is played `--gap` seconds short (default 0.03, minimum 0.06 s of
+  sound) so the tracker hears a fresh attack. A repeated pitch at the same
+  pitch keeps its full length and gets a **level dip** at the boundary
+  instead (60 ms fall, 20 ms rise, to 20 % gain): a gap long enough to read
+  as silence would leave a 32nd note (93 ms at 80 BPM) with too little sound.
+  Too deep a dip drops the frame below confidence 0.70 and the reattack rule
+  cannot fire — that is why the gain is 0.20, not 0.03.
+- Validate with `compare.py check <part>.wav <part>-events.csv`: the ceiling
+  should be F1 ~1.0 before the stem comparison means anything. The tracker
+  still merges a few same-pitch 32nds in a low cello register (cello 0.98 on
+  the Lumière draft).
+- The render is cached by content like any audio file (`work/cache/`), so
+  re-rendering the same score is fast.
 
 ### Analysis tips that mattered
 

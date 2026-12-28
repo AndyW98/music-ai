@@ -187,3 +187,36 @@ pitch within **50 cents**, with note ends ignored. Each pairing is one-to-one.
 The same pairing drives the [detector check](report.md#detector-check). A
 matched detection counts as a boundary error when its attack is more than
 **30 ms** or its end more than **100 ms** from the written note.
+
+## 10. Rendering a MusicXML score
+
+`compare.py render` turns a score into audio without Dorico, so a transcription
+can be tuned before the final export. It is a separate path from the pipeline
+above and shares only the reader, tracker, segmenter and detector check.
+
+- The score is read with Python's `xml.etree.ElementTree`. `divisions` sets
+the units, `<backup>` and `<forward>` move the cursor, `<chord>` notes share
+the previous onset, and tied notes are merged into one. `<sound tempo>` gives
+the tempo map; bar and beat come from the measure number and the time
+signature. Only `score-partwise` is read.
+- Each note is a steady additive tone (five harmonics) with an 8 ms attack and
+a 12 ms release. Every note is played `gap` seconds short (default **30 ms**,
+minimum **60 ms** of sound) so the tracker hears a fresh attack.
+- A repeated pitch keeps its full length and gets a **level dip** at the
+boundary instead (60 ms fall, 20 ms rise, down to 20 % gain). A gap long enough
+to read as silence would leave a short note — a 32nd at 80 BPM is 93 ms — with
+too little sound to detect. The dip is what the tracker's `reattacks` rule
+detects. A deeper dip drops the frame below the 0.70 confidence floor, where
+the rule cannot fire.
+- Each part's peak is normalised to 0.5. Level differences against a real
+recording are therefore meaningless; pitch and timing are not.
+- A measure whose voices do not sum to the bar length is reported as a warning
+  and listed in `render.json` under `measure_problems`. The reader does not
+  repair it: a short or long bar shifts every later note, so it must be fixed
+  in the MusicXML.
+
+The renderer measures **score content**, not instrument sound. Run
+`compare.py check` on a rendered part and its events CSV to get the ceiling —
+what the detector recovers from a clean render. If the ceiling is about 1.0, a
+lower score against the recording is the transcription's fault. See
+[Tune a score without Dorico](usage.md#tune-a-score-without-dorico).

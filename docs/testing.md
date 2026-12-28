@@ -37,6 +37,8 @@ Windows and Linux, with Python 3.12 and 3.14.
 | Diagnostics | Systematic tuning, pitch, timing, unmatched and drift causes; F1 with tuning and drift removed; adjustments stated; report section; negative times after the offset |
 | Notation handoff | Tempo, meter and quantization in the MIDI file; bars, beats and quantization shifts; performed times and cents kept; new revisions per run and per range; every handoff argument error; phrase alignment from the command line |
 | `markdown` | Ordering by largest difference; `--limit`; header and missing values |
+| MusicXML render | Parts, tempo map and times; a tempo change; `<backup>` voices sharing a measure; chord onsets; tied notes merged; no notes, unreadable XML and score-timewise rejected; synthesis peak, length and repeated-pitch dip; render score seconds and tail; event rows round-trip through the CSV event map reader; the detector recovers every written note of a rendered score |
+| Render command line | Per-part WAVs, events CSVs and `render.json`; `check` on the render against its own events scores F1 1.0; `--gap` and `--end`; bad arguments and missing file exit with status 2; `render --help` |
 | Command line | Full run on the sample pair with expected results and output files; `--event-map`; `compare.py check`; event map errors; `--midi` and `--no-listening-copy`; cache reuse and new folder per run; custom cache, output and limit; every argument and unreadable-file error exits with status 2; `--help` |
 
 ## Sample audio

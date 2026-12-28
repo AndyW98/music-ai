@@ -11,7 +11,9 @@ RMS-adjusted level (dB), plus a mir_eval note match score. It also writes
 loudness-matched listening copies, optional per-event excerpts and, with
 `--midi`, the reference's notes as MIDI. An optional event map (CSV or MIDI)
 traces events to bar, beat, part and voice, and `compare.py check` scores the
-detector on a render with known notes. Dependencies: NumPy, SciPy, soundfile, pyloudnorm, mir_eval and
+detector on a render with known notes. `compare.py render SCORE.musicxml`
+synthesizes a MusicXML score to WAV without Dorico, so a transcription can be
+tuned headlessly. Dependencies: NumPy, SciPy, soundfile, pyloudnorm, mir_eval and
 pretty_midi; prefer these established libraries over new hand-written code.
 Dorico is not required. Windows is the main target platform. Python 3.12 is
 the minimum supported version.
@@ -104,6 +106,18 @@ outputs.
   **`check_detector`** reports missed, merged, extra, split and boundary
   (onset > 30 ms or end > 100 ms) issues. `compare.py check RENDER EVENTS`
   (`check_main`) runs it without a reference.
+- **`musicxml_parts` / `synthesize` / `render_score`** (and `compare.py render
+  SCORE.musicxml`, `render_main`) turn a `score-partwise` MusicXML file into
+  WAV without Dorico: additive tones, one WAV and one events CSV per part, a
+  mix and `render.json` under `outputs/render-*/`. Notes are played
+  `--gap` short (default 30 ms, min 60 ms of sound); a repeated pitch keeps its
+  length and gets a level dip (60 ms fall, 20 ms rise, to 20 % gain) that the
+  tracker's reattacks rule splits. Peaks normalise to 0.5, so level deltas are
+  meaningless. The `check` ceiling on a rendered part should be about 1.0
+  before its score against the recording means anything. A measure whose
+  voices do not sum to the bar length prints a warning and is listed in
+  `render.json` under `measure_problems`; it shifts every later note, so fix
+  it before reading a report.
 - **`flag_pitches`** adds `pitch_flags` (octave_leap, octave_counterpart,
   octave_written, instrument_range, tracker_limit) with evidence. It only
   flags rows; it never removes notes. `--instrument-range LOW HIGH` sets the range.
@@ -133,7 +147,9 @@ outputs.
   path. On invalid input it exits with status 2 and prints
   `Comparison failed: …`. `compare.py check` writes
   `outputs/detector-check-*/detector-check.{md,json}` and fails with
-  `Detector check failed: …`.
+  `Detector check failed: …`. `compare.py render` writes
+  `outputs/render-*/render.json` with the WAVs and events CSVs and fails with
+  `Render failed: …`.
 
 ## Conventions and constraints
 
@@ -160,6 +176,14 @@ and `docs/validation.md`. Update
   real-audio check and its remaining limitations.
 
 ## Audio transcription runs (Dorico)
+
+The workflow: source audio → `reference.wav` → HTDemucs stems → tempo/meter/key
+→ per-part MusicXML → `compare.py render` → `compare.py check` (ceiling) →
+`compare.py` stem vs part (accuracy) → edit the MusicXML and loop → import into
+Dorico → export → final comparison. Dorico is the last step, not the loop.
+Compare each part with **its own stem**, never with the mix. Full procedure:
+`.agents/skills/dorico-audio-transcription/references/headless-loop.md`.
+
 
 When asked to transcribe a recording into a new Dorico project, follow the
 `dorico-audio-transcription` skill (`.agents/skills/`) and keep all run files

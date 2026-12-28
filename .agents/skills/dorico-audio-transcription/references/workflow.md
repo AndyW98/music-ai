@@ -23,6 +23,22 @@ The tracker follows one dominant pitch at a time, so on a voice + instruments mi
 
 After separation, the note list for the draft can come from the vocal stem (monophonic — a polyphonic transcriber or a hand-built line) and the bass stem; the `drums`/`other` stems show what the mix contains. Verify the stems sum back to the reference (corr ≈ 0.999).
 
+## The headless render and compare loop
+
+Dorico is slow and its exports are GUI-only. Tune the MusicXML against the
+stems first with `compare.py render`, and bring in Dorico only for the final
+check. The full procedure is in [the headless loop](headless-loop.md).
+
+```powershell
+.\venv\Scripts\python.exe compare.py render runs/<name>/draft.musicxml --output runs/<name>/render
+.\venv\Scripts\python.exe compare.py check <render>/draft-soprano.wav <render>/draft-soprano-events.csv
+.\venv\Scripts\python.exe compare.py runs/<name>/stems/vocals.wav <render>/draft-soprano.wav --event-map <render>/draft-soprano-events.csv
+```
+
+`render` writes one WAV and one events CSV per part. Compare each part with
+**its own stem**, never with the mix. `check` gives the detector ceiling: when
+it is about 1.0, a lower score against the stem is the transcription's fault.
+
 ## Dorico handoff
 
 Create one new Dorico project at the start of the run, even if another project is open. Work only in this new project for all later passes. `File > Import > MIDI` opens MIDI Import Options; inspect track-to-instrument assignments and quantization. Turn off remembered/General MIDI guesses when they create wrong instruments. Select neutral non-transposing treble or bass staves, or suitable real instruments, and verify written versus sounding octave. Imported MIDI may create a second flow beside an empty first flow; remove only the empty flow in the workflow-created project after checking. Inspect first-bar beat position and clefs visually. Dorico can also import MusicXML, but test its playback against the source.

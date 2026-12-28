@@ -24,3 +24,10 @@ verified results and verified bugs). For a mixed recording, separate stems
 first with Unsloth Studio's HTDemucs (`generate_audio(workflow="separate")`)
 using the skill's `scripts/` helpers — see
 `.agents/skills/dorico-audio-transcription/references/separation.md`.
+
+The tuning loop is headless: `compare.py render SCORE.musicxml` synthesizes the
+score to WAV without Dorico (one WAV and one events CSV per part), `compare.py
+check` gives the detector ceiling on that render, and `compare.py` compares
+each rendered part with its own stem. Edit the MusicXML and repeat until the
+match is close, then import into Dorico for the final export and check. See
+`.agents/skills/dorico-audio-transcription/references/headless-loop.md`.

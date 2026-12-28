@@ -14,4 +14,8 @@ The skill keeps long-term memory in the user's Obsidian **Memory** vault through
 
 For a **mixed recording** (voice plus instruments) the skill separates stems first: Unsloth Studio's HTDemucs is exposed as the chat MCP tool `generate_audio(workflow="separate")` and returns `vocals`, `drums`, `bass` and `other`. The skill's `scripts/` folder carries the helpers that drive it from an agent sandbox — `register_input.py` (writes the audio-input sidecar Studio's MCP tool needs and prints the `input_id`), `fetch_stems.py` (copies the newest separation into the run folder), `verify_stems.py` (checks the stems sum back to the reference) and `studio_paths.py` (finds Studio's folder when the sandbox redirects `HOME`). The full loop needs sandbox level **low** (or full access); the procedure and its gotchas are in `references/separation.md`.
 
+## The headless loop
+
+The skill tunes the MusicXML **before** Dorico: `compare.py render` synthesizes a score to WAV without Dorico (about 3 s for a four-minute score), `compare.py check` gives the detector ceiling on that render, and `compare.py` compares each rendered part with its own stem. Only when the score is close does the MusicXML go into Dorico for the final export and comparison. The full procedure is in the skill's `references/headless-loop.md`, and the commands are in [Run a comparison](usage.md#tune-a-score-without-dorico).
+
 Dorico Maestro supplies optional MCP controls for Dorico; this repository supplies the comparison CLI and skill instructions. Voice can start or steer a Codex task in the desktop app when available for your account, but the local skill and MCP connection must be usable by that Codex task.
