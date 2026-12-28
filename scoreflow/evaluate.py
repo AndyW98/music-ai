@@ -12,8 +12,20 @@ def load_events(path):
         events = compare.midi_events(path)
     elif path.suffix.lower() == ".csv":
         events = compare.csv_events(path)
+    elif path.suffix.lower() == ".json":
+        data = json.loads(path.read_text(encoding="utf-8"))
+        try:
+            events = [{"time_s": float(n["start_s"]), "end_s": float(n["end_s"]),
+                       "pitch": float(n["pitch"]), "part": n["part"]}
+                      for n in data["notes"] if not n["is_drum"]]
+            for event in events:
+                if not (0 <= event["time_s"] < event["end_s"] < float("inf")
+                        and 0 <= event["pitch"] <= 127 and isinstance(event["part"], str)):
+                    raise ValueError("Invalid performance event")
+        except (KeyError, TypeError) as exc:
+            raise ValueError("Expected Scoreflow performance JSON") from exc
     else:
-        raise ValueError("Expected .csv, .mid or .midi")
+        raise ValueError("Expected .csv, .mid, .midi or performance JSON")
     return sorted(events, key=lambda row: (row["time_s"], row["pitch"]))
 
 

@@ -20,10 +20,32 @@ def main(argv=None):
     evaluate.add_argument("--latency-s", type=float, default=0.,
                           help="Known delay in seconds to subtract from predicted times")
     evaluate.add_argument("--group-by", choices=["part"])
-    for command in (doctor, evaluate):
+    transcribe = commands.add_parser("transcribe", help="Transcribe local audio to performance MIDI")
+    transcribe.add_argument("audio", type=Path)
+    transcribe.add_argument("--run", required=True, help="New folder name under runs/")
+    transcribe.add_argument("--engine", choices=["basic-pitch", "dettato"], required=True)
+    transcribe.add_argument("--models-dir", type=Path, help="Root of local dettato weights")
+    transcribe.add_argument("--device", choices=["cpu", "cuda", "auto"], default="auto")
+    transcribe.add_argument("--until", choices=["midi"], default="midi")
+    transcribe.add_argument("--separation", choices=["none"], default="none")
+    transcribe.add_argument("--start-s", type=float, default=0.)
+    transcribe.add_argument("--end-s", type=float)
+    benchmark = commands.add_parser("benchmark", help="Compare two performance JSON files")
+    benchmark.add_argument("first", type=Path)
+    benchmark.add_argument("second", type=Path)
+    benchmark.add_argument("--truth", type=Path, help="Independent MIDI or CSV labels")
+    for command in (doctor, evaluate, benchmark):
         command.add_argument("--output", type=Path, default=Path("outputs"))
     args = parser.parse_args(argv)
     try:
+        if args.command == "benchmark":
+            from .benchmark import benchmark as compare_runs
+            print(compare_runs(args.first, args.second, args.truth, args.output))
+            return 0
+        if args.command == "transcribe":
+            from .transcribe import transcribe_audio
+            print(transcribe_audio(args))
+            return 0
         if args.command == "doctor":
             from .doctor import inspect_environment, probe_pdf
             info = inspect_environment(args.device, args.models_dir)
@@ -43,7 +65,7 @@ def main(argv=None):
         result = score_events(args.prediction, args.truth, args.latency_s, args.group_by == "part")
         print(write_report(result, args.output))
         return 0
-    except (OSError, ValueError, ImportError, subprocess.SubprocessError) as exc:
+    except (OSError, ValueError, ImportError, RuntimeError, subprocess.SubprocessError) as exc:
         parser.exit(2, f"Scoreflow failed ({exc})\n")
 
 
