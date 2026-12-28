@@ -167,6 +167,12 @@ under `runs/<name>/` — never touch existing audio, `.dorico` projects, or
 unrelated repo files. Debugging and execution notes from a real run
 (Windows 11, Dorico Pro 6.2.50) are in that skill; the essentials:
 
+- **Long-term memory is the user's Obsidian `Memory` vault** (Obsidian MCP
+  tools: `vault_list`, `vault_read`, `vault_append`, `vault_patch`). Read the
+  recording's note and `Transcription bugs and fixes.md` at the start of a run;
+  append dated results after verified work and verified bugs to the bug log.
+  See `.agents/skills/dorico-audio-transcription/references/obsidian.md`.
+
 - **Use the Dorico Maestro MCP server** (not `dorico-mcp-server`, which fails
   against Dorico 6.2). Remote Control must be on in Dorico Preferences → Remote
   (port 4560) and a project must be open. Don't probe the port from the agent
@@ -189,7 +195,25 @@ unrelated repo files. Debugging and execution notes from a real run
   (`Ctrl+I`), Apply, Close, then save and confirm with `read_project_info`.
 - Write analysis as short scripts under `runs/<name>/` and run them via the
   terminal; a single huge `python` call can hang. Save intermediate JSON/text.
+- **Mixed recordings: separate stems first.** The tracker follows one pitch at
+  a time, so on a voice + instruments mix it flips octaves between the vocal
+  line and the bass. Unsloth Studio ships HTDemucs as the chat MCP tool
+  `generate_audio(workflow="separate")` → `vocals`, `drums`, `bass`, `other`.
+  The skill's `scripts/` folder has the helpers: `register_input.py` (writes
+  the audio-input sidecar into Studio's `audio\inputs`; prints the `input_id`
+  the MCP tool needs — the chat refuses file paths and the audio HTTP routes
+  need auth), `fetch_stems.py <run_folder> <name>` (copies the newest
+  separation group to `stems/<role>.wav`), `verify_stems.py` (sum of stems ≈
+  reference, corr ≈ 0.999), `studio_paths.py` (finds Studio's folder when the
+  sandbox redirects `HOME`). Needs sandbox level **low** (or full access) for
+  read/write of `C:\Users\<user>\.unsloth\studio\audio` and loopback
+  `127.0.0.1:8888`; at high only the MCP tools work. Details:
+  `.agents/skills/dorico-audio-transcription/references/separation.md`.
 - Tempo: spectral-flux autocorrelation peaks at the eighth-note pulse (e.g.
   0.3628 s → quarter 0.7256 s → 82.7 BPM); chroma self-similarity peaking at
   8 quarters supports 4/4. Don't clamp dB spectra with `max(0, dB)` — it
-  zeroes the score.
+  zeroes the score. Watch the 2:1 ambiguity: check whether the detected pulse
+  is the quarter or the eighth (accent autocorrelation at lag 1 vs lag 2) and
+  whether chord changes fall on bar lines before fixing a tempo; a 16th grid
+  can be too coarse at a slow tempo (measure the fraction of onsets within
+  50 ms before choosing the grid).

@@ -17,6 +17,12 @@ The resulting `reference-notes.mid` and `notation-handoff.json` preserve the pro
 
 For a whole mixed recording, work phrase by phrase and explicitly separate confirmed notes from uncertain ones. A manually or locally analyzed multi-voice MIDI can be imported, but identify how each voice was obtained. Do not use a published score or earlier score-derived MIDI during an audio-only pass.
 
+## Stems first (mixed recordings)
+
+The tracker follows one dominant pitch at a time, so on a voice + instruments mix it flips between the vocal line and the bass (about half of consecutive notes jump more than 6 semitones). **Separate the recording into stems first** and transcribe the `vocals` stem (melody) and the `bass` stem (low line) rather than the mix. Unsloth Studio ships HTDemucs and exposes it as the chat MCP tool `generate_audio(workflow="separate")`; the skill's `scripts/` folder carries the helpers (`register_input.py`, `fetch_stems.py`, `verify_stems.py`, `studio_paths.py`). Full procedure, sandbox requirements and gotchas: [separation.md](separation.md).
+
+After separation, the note list for the draft can come from the vocal stem (monophonic — a polyphonic transcriber or a hand-built line) and the bass stem; the `drums`/`other` stems show what the mix contains. Verify the stems sum back to the reference (corr ≈ 0.999).
+
 ## Dorico handoff
 
 Create one new Dorico project at the start of the run, even if another project is open. Work only in this new project for all later passes. `File > Import > MIDI` opens MIDI Import Options; inspect track-to-instrument assignments and quantization. Turn off remembered/General MIDI guesses when they create wrong instruments. Select neutral non-transposing treble or bass staves, or suitable real instruments, and verify written versus sounding octave. Imported MIDI may create a second flow beside an empty first flow; remove only the empty flow in the workflow-created project after checking. Inspect first-bar beat position and clefs visually. Dorico can also import MusicXML, but test its playback against the source.

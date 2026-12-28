@@ -17,3 +17,10 @@ launcher exe works, `write_score`/`import_musicxml` need a real `parts` array,
 MusicXML imports land as a new flow behind the **Flow Import Options** dialog
 (confirm with computer use), record `Version N` in Project Info, and keep all
 run files under `runs/<name>/`.
+
+Long-term memory is the user's Obsidian `Memory` vault (read the recording's
+note and `Transcription bugs and fixes.md` at the start of a run; append
+verified results and verified bugs). For a mixed recording, separate stems
+first with Unsloth Studio's HTDemucs (`generate_audio(workflow="separate")`)
+using the skill's `scripts/` helpers — see
+`.agents/skills/dorico-audio-transcription/references/separation.md`.
