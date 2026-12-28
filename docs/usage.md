@@ -294,6 +294,28 @@ ceiling is low, the renderer's articulation (`--gap`) is the problem, not the
 score. The pitch, onset and duration rows of `comparison.md` then name the
 bars that are wrong.
 
+### One command for the whole loop
+
+The skill ships `scripts/transcribe.py`, which runs every stage and writes one
+report:
+
+```powershell
+$t = ".agents/skills/dorico-audio-transcription/scripts/transcribe.py"
+$py = ".\venv\Scripts\python.exe"
+& $py $t runs/name --url https://www.youtube.com/watch?v=XXXX   # -> reference.wav
+& $py $t runs/name --separate        # prints the input_id for Unsloth Studio
+& $py $t runs/name --fetch-stems     # stems/ + verify corr ~0.999
+& $py $t runs/name --report both     # analysis, notes, draft, render, compare, report
+```
+
+It writes `runs/name/report.md` and `report.html`. State lives in
+`runs/name/run.json`, so a re-run skips stages already done. `--skip` drops a
+stage, `--force` redoes one, `--include`/`--exclude` select report sections
+(`source,stems,analysis,notes,draft,render,compare,next`) and `--report
+md|html|both` picks the format. See
+[the headless loop](https://github.com/AndyW98/music-ai/blob/main/.agents/skills/dorico-audio-transcription/references/headless-loop.md)
+for every flag.
+
 ## Caching
 
 Analysing a file is the slow part, so the results are stored in `work/cache/`.

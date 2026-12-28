@@ -8,23 +8,37 @@ This is optional. A solo instrument or a clean single line does not need it — 
 
 ## The loop (tested end to end, sandbox level low)
 
+All of this is one command, `scripts/transcribe.py`:
+
+```powershell
+# 1. register the recording and print the input_id
+.\venv\Scripts\python.exe .agents/skills/dorico-audio-transcription/scripts/transcribe.py runs/<name> --separate
+# 2. separate (chat MCP tool, below), then fetch and verify the stems
+.\venv\Scripts\python.exe .agents/skills/dorico-audio-transcription/scripts/transcribe.py runs/<name> --fetch-stems --report both
 ```
-yt-dlp → ffmpeg (mono 44.1 kHz WAV)
-  → scripts/register_input.py  <wav> <name>        → prints an input_id
-  → generate_audio(workflow="separate", source={"input_id": …})   (chat MCP tool)
-  → scripts/fetch_stems.py     <run_folder> <name>  → <run_folder>/stems/<role>.wav
-  → scripts/verify_stems.py    <reference.wav> <stems_folder>
-```
+
+`--fetch-stems` copies the newest separation into `runs/<name>/stems/`, verifies the
+stems sum back to the reference (corr ≈ 0.999) and records both in the run's
+report. `--report md|html|both` writes `report.md` / `report.html` in the run folder.
 
 ### 1. Register the audio as a Studio input
 
 ```powershell
-python .agents/skills/dorico-audio-transcription/scripts/register_input.py runs/<name>/reference.wav <name>-reference.wav
-# prints: <input_id>
-#         {"name": "...", "duration_s": ..., "sample_rate": 44100, "channels": 1, ...}
+.\venv\Scripts\python.exe .agents/skills/dorico-audio-transcription/scripts/transcribe.py runs/<name> --url <youtube-url>
+.\venv\Scripts\python.exe .agents/skills/dorico-audio-transcription/scripts/transcribe.py runs/<name> --separate
+# prints: input_id <id>
+#         next: generate_audio(workflow="separate", source={"input_id": "<id>"})
 ```
 
-Studio's audio HTTP routes need authentication the agent sandbox does not have, so the script writes the two files Studio itself keeps for an input into its inputs folder (`<id>.wav` + `<id>.json`). The sidecar is the commit marker and expires after **24 h**; re-running is idempotent (same sha256 → same input). It finds the folder through `scripts/studio_paths.py` — the sandbox redirects `HOME` to the repo, so `~/.unsloth` is not the real path; the helper recovers the real user profile from the working directory. Override with `UNSLOTH_STUDIO_DIR` / `UNSLOTH_AUDIO_INPUTS` if needed.
+`--url` downloads with yt-dlp (format 251) and converts to mono 44.1 kHz
+`reference.wav` with ffmpeg; `--audio FILE` converts an existing file instead.
+`--separate` writes the two files Studio itself keeps for an input into its
+inputs folder (`<id>.wav` + `<id>.json`), because Studio's audio HTTP routes
+need authentication the agent sandbox does not have. The sidecar is the commit
+marker and expires after **24 h**; re-running is idempotent (same sha256 → same
+input). The sandbox redirects `HOME` to the repo, so `~/.unsloth` is not the
+real path; the script recovers the real profile from the working directory.
+Override with `UNSLOTH_STUDIO_DIR` / `UNSLOTH_AUDIO_GALLERY` if needed.
 
 ### 2. Separate
 
@@ -36,21 +50,21 @@ generate_audio(workflow="separate", source={"input_id": "<input_id>"}, return_me
 
 Returns `group_id` plus four clips (`vocals`, `drums`, `bass`, `other`) with `id`, `role`, `duration_s`, `sample_rate`. About 10 s for a 3–4 min track on an 8 GB GPU. The model must already be loaded (`studio_status` shows it) — the chat's `load_model` cannot load audio models.
 
-### 3. Fetch the stems
+### 3. Fetch and verify the stems
 
 ```powershell
-python .agents/skills/dorico-audio-transcription/scripts/fetch_stems.py runs/<name> <name>
+.\venv\Scripts\python.exe .agents/skills/dorico-audio-transcription/scripts/transcribe.py runs/<name> --fetch-stems --report both
 ```
 
-Reads the sidecars in Studio's audio gallery (`<clip_id>.json` carry `role`, `workflow`, `group_id`, `prompt`, `duration_s`, `sample_rate`), picks the newest `workflow == "separate"` group whose prompt matches, and copies each `<clip_id>.wav` to `runs/<name>/stems/<role>.wav`. No HTTP needed.
-
-### 4. Verify
-
-```powershell
-python .agents/skills/dorico-audio-transcription/scripts/verify_stems.py runs/<name>/reference.wav runs/<name>/stems
-```
-
-Stems are a decomposition: their sum should equal the input. Expect `corr ≈ 0.999` and matching RMS. A low correlation means the wrong group was copied, or the stems came from a different track. Stems are 44.1 kHz mono — resample to the reference rate before comparing if it differs.
+Reads the sidecars in Studio's audio gallery (`<clip_id>.json` carry `role`,
+`workflow`, `group_id`, `prompt`, `duration_s`, `sample_rate`), picks the newest
+`workflow == "separate"` group whose prompt matches `--name`, copies each
+`<clip_id>.wav` to `runs/<name>/stems/<role>.wav`, and checks the sum.
+Stems are a decomposition: their sum should equal the input. Expect
+`corr ≈ 0.999` and matching RMS; the report shows the number. A low
+correlation means the wrong group was copied, or the stems came from a
+different track. Stems are 44.1 kHz mono — resample to the reference rate
+before comparing if it differs.
 
 ## What the stems tell you
 
@@ -73,5 +87,5 @@ At high the read grant is unreliable (stat can succeed while listdir/open fails)
 - `curl` to loopback is refused by the terminal's command filter, and `socket`/`urllib` can trip the python tool's code scanner — use `http.client` with a literal host if an HTTP probe is needed.
 - The Studio API `/v1/models` answers keyless at keyless scope `inference`, but `/v1/audio/inputs` and `/api/inference/audio/gallery` return 401 — the loop uses the **filesystem for audio** and the **MCP tool for the trigger**.
 - `import demucs` / `which demucs` find nothing: Demucs lives only inside Studio's HTDemucs-GGUF.
-- Registered inputs expire after 24 h; re-run `register_input.py` (idempotent) when resuming.
+- Registered inputs expire after 24 h; re-run `transcribe.py --separate` (idempotent) when resuming.
 - Terminal and python tool have different confinement; prefer the python tool for these file operations.

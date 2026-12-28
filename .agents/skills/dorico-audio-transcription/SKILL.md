@@ -31,86 +31,109 @@ Hindsight is optional and secondary: use it only when it is configured and reach
 
 ```
 source audio -> reference.wav -> HTDemucs stems -> tempo/meter/key -> per-part MusicXML
-   -> compare.py render -> compare.py check (ceiling) -> compare.py stem vs part (accuracy)
-   -> edit MusicXML, loop -> import into Dorico -> export -> final comparison
+   -> compare.py render -> ceiling -> stem accuracy -> edit the MusicXML, repeat
+   -> import into Dorico -> export -> final comparison
 ```
 
 Dorico is slow and its exports are GUI-only, so the tuning loop does **not** use
 it. Tune the MusicXML against the stems with `compare.py render`, and bring in
-Dorico only for the final check. Full procedure and commands:
-[the headless loop](references/headless-loop.md).
+Dorico only for the final check.
+
+**One command runs the loop.** `scripts/transcribe.py` in this skill does every
+stage and writes a report:
+
+```powershell
+$t = ".agents/skills/dorico-audio-transcription/scripts/transcribe.py"
+$py = ".\venv\Scripts\python.exe"
+& $py $t runs/<name> --url https://www.youtube.com/watch?v=XXXX   # -> reference.wav
+& $py $t runs/<name> --separate        # prints input_id for generate_audio(workflow="separate")
+& $py $t runs/<name> --fetch-stems     # stems/ + verify corr ~0.999
+& $py $t runs/<name> --report both     # analysis, Basic Pitch, draft, render, compare, report
+```
+
+Read `runs/<name>/report.html` (or `.md`). Re-run with `--skip notes --force`
+after editing the MusicXML generator so Basic Pitch is not re-run. Full
+procedure, flags and gotchas: [the headless loop](references/headless-loop.md).
 
 ### 1. Source and stems
 
-`yt-dlp` the recording (format 251) and `ffmpeg -ac 1 -ar 44100` it to
-`runs/<name>/reference.wav`. Inspect the recording's length, sections, texture,
-likely instruments, and whether it is a solo line or overlapping parts.
+`--url` downloads with yt-dlp (format 251) and converts with ffmpeg to mono
+44.1 kHz `runs/<name>/reference.wav`; `--audio FILE` converts an existing file.
+Inspect the recording's length, sections, texture, likely instruments, and
+whether it is a solo line or overlapping parts.
 
 **For a mixed recording (voice + instruments), separate it into stems first.**
 Unsloth Studio ships HTDemucs as the chat MCP tool
 `generate_audio(workflow="separate")`, which returns `vocals`, `drums`, `bass`
-and `other`. Register the recording with `scripts/register_input.py`, call
-`generate_audio(workflow="separate", source={"input_id": …})`, pull the stems
-with `scripts/fetch_stems.py`, and check they sum back to the reference with
-`scripts/verify_stems.py`. Then transcribe the **vocals** stem (melody) and the
-**bass** stem instead of the mix: the tracker on a mix flips octaves between
-the vocal line and the bass. A solo line needs no separation — go straight to
-`compare.py --midi`. Procedure, sandbox level and gotchas:
-[stem separation](references/separation.md).
+and `other`. `--separate` registers the recording with Studio and prints the
+`input_id`; call `generate_audio(workflow="separate", source={"input_id": …})`;
+then `--fetch-stems` copies the newest separation into `stems/` and verifies it.
+Then transcribe the **vocals** stem (melody) and the **bass** stem instead of the
+mix: the tracker on a mix flips octaves between the vocal line and the bass. A
+solo line needs no separation — go straight to `compare.py --midi`. Procedure,
+sandbox level and gotchas: [stem separation](references/separation.md).
 
 ### 2. Tempo, meter, key, beat phase
 
-Estimate tempo, beat phase/downbeat, meter, pickups, and repetitions from the
-recording *before* quantizing note times. Compare plausible half/double-time
-interpretations; do not force the first audible sound onto beat one if the
-music has a pickup. Keep expressive timing separate from the notated grid.
+The analysis stage reports autocorrelation peaks, the pulse and phase, near-tie
+rivals, an alternation verdict, accent profiles and the key. Estimate tempo and
+beat phase from the recording *before* quantizing note times, and do not force
+the first audible sound onto beat one if the music has a pickup.
 
-- Tempo: spectral-flux autocorrelation, then a comb search over the period for
-  the phase. Check the **2:1 ambiguity**: whether the detected pulse is the
-  quarter or the eighth (accent autocorrelation at lag 1 vs lag 2), and
-  whether chord changes fall on bar lines. (Lumière: 0.3715 s pulse was the
-  eighth -> 80.75 BPM. Pokémon: 0.4138 s -> 145.0 BPM, phase 0.107 s.)
-- Meter: accent profile over 4 and 8 beats; chroma self-similarity at 4, 8, 16.
+- Check the **2:1 ambiguity**: whether the pulse is the quarter or the eighth.
+  The report's alternation verdict says whether successive pulses differ (a
+  backbeat means the pulse is the eighth), and names any rival within 5 % — when
+  the tempo is ambiguous, the draft's onsets or a published tempo must settle it.
+  (Lumière: 0.3715 s pulse was the eighth -> 80.75 BPM. Pokémon: 0.4138 s ->
+  145.0 BPM, phase 0.094 s.)
+- Meter: accent profile over 4 and 8 pulses; chroma self-similarity at 4, 8, 16.
 - Key: chroma profile against the Krumhansl profiles.
 - Grid: measure the fraction of onsets within 50 ms at 16th and 32nd; pick the
   coarsest grid that reaches ~100 %. A 16th at a slow tempo is often too coarse.
+- **Measure the mix, not a stem.** The drums carry the beat: the vocals stem
+  alone gave 96.7 BPM on Pokémon where the mix gives 145.
 
 ### 3. Candidate notes
 
-Run Basic Pitch on the stems (`runs/<name>/run_basic_pitch.py`, via the
-unpacked `basic_pitch` + `onnxruntime` wheels in `runs/alicia-run1/pkgs`; needs
-Python <= 3.11, and the ONNX path works on 3.13). It gives raw note candidates
-per stem: vocals are monophonic and clean, bass is clean, `other` is dense and
-needs listening. For a solo line, `compare.py --midi` also works; see
+The notes stage runs Basic Pitch on the stems (the ONNX path works on Python
+3.13 with `basic_pitch` + `onnxruntime` on `sys.path`; `--basic-pitch-pkgs`
+points at an unpacked copy, default `runs/alicia-run1/pkgs`). It gives raw note
+candidates per stem: vocals are monophonic and clean, bass is clean, `other` is
+dense and needs listening. For a solo line, `compare.py --midi` also works; see
 [workflow commands](references/workflow.md). For polyphony, mark uncertain
 voices and notes rather than inventing a complete transcription.
 
+**Basic Pitch is polyphonic.** Its notes overlap (234 overlapping pairs on
+Pokémon's vocal stem), which a monophonic voice cannot hold. `quantise` shortens
+the *earlier* note's end at the later note's start and never drops a note; without
+that the ceiling was 0.46, with it 0.91.
+
 ### 4. Build the MusicXML, then tune it headlessly
 
-Write the MusicXML with a generator script under `runs/<name>/`, one part per
-stem. Run the **bar-sum validator** before importing anything: every voice in
-every measure sums to the bar length, `<backup>` equals the bar length, and
-quantised slots are strictly increasing. Then loop:
+The draft stage writes one MusicXML part per stem (vocals -> Soprano, bass ->
+Violoncello), each compared with **its own** stem. It runs the bar-sum check and
+reports any measure that does not sum to the bar length.
 
 ```powershell
-# render the score to WAV without Dorico
-.\venv\Scripts\python.exe compare.py render runs/<name>/draft.musicxml --output runs/<name>/render
-# ceiling: does the detector recover the written notes?
-.\venv\Scripts\python.exe compare.py check <render>/draft-soprano.wav <render>/draft-soprano-events.csv
-# accuracy: the rendered part against its own stem
-.\venv\Scripts\python.exe compare.py runs/<name>/stems/vocals.wav <render>/draft-soprano.wav --event-map <render>/draft-soprano-events.csv
+& $py $t runs/<name> --report both             # analysis, notes, draft, render, compare
+& $py $t runs/<name> --skip notes --force      # after editing the MusicXML generator
 ```
 
-**Compare each part with its own stem, never with the mix.** Read
-`comparison.md` first; the pitch, onset and duration rows name the bars that
-are wrong, which map back to the generator. Edit, re-render, re-check.
+The report has two gates:
 
-**Gate on the ceiling.** If `check` says the renderer recovers the written
-notes (F1 ~1.0), a low score against the stem is the transcription's fault.
-If the ceiling is low, the renderer's articulation (`--gap`) is the problem,
-not the score. On the Lumière draft the soprano part renders at F1 1.00 with
-0 boundary errors and the cello at 0.98; the remaining merges are repeated
-32nds at the same pitch, which get a level dip instead of a gap.
+- **Detector ceiling** — what `compare.py check` recovers from a clean render of
+  the written notes. About 1.0 means a lower score against a stem is the
+  transcription's fault. If the ceiling is low, the renderer's articulation
+  (`--gap`) or the draft is the problem, not the score.
+- **Accuracy against stems** — each rendered part against the stem it was
+  drafted from. Compare a part with its own stem, never with the mix. The report
+  warns when a part sits below the tracker's 120 Hz floor (94 % of Pokémon's bass
+  notes do), because its F1 is then not a transcription measure.
+
+The `pitch`, `onset` and `duration` rows of `comparison.md` name the bars that
+are wrong, which map back to the generator. Edit, re-render, re-check. On the
+Lumière draft the soprano part renders at ceiling 1.00 with 0 boundary errors
+and the cello at 0.98.
 
 ### 5. Import into Dorico and finish
 
@@ -189,10 +212,10 @@ These are hard-won from a real run (Windows 11, Dorico Pro 6.2.50, Unsloth Studi
 
 - The model is `audio-cpp/audio.cpp-gguf/HTDemucs-GGUF` (`audio_workflows: ["separate"]`), already loaded when `studio_status` lists it. It is **not** the pip `demucs` package — `import demucs` and `which demucs` find nothing. The chat's `load_model` cannot load audio models, so separation only works while HTDemucs stays loaded.
 - The chat's `generate_audio(workflow="separate", source=…)` refuses a `path` ("File paths work only when the agent runs on the Unsloth Studio computer" — the chat profile has `host_files = False`). It accepts `data_base64` + `filename` (only for short clips — an LLM cannot emit megabytes of base64) or a Studio id (`input_id`).
-- Studio's audio HTTP routes need authentication the sandbox does not have (`/v1/audio/inputs` 401; only `/v1/models` answers keyless at scope `inference`). So register the file on disk instead: `scripts/register_input.py <wav> <name>` writes `<id>.wav` + `<id>.json` into Studio's `audio\inputs` folder and prints the `input_id` to pass to `generate_audio`. Inputs expire after 24 h; re-running is idempotent.
-- Stems are in Studio's gallery as `<clip_id>.wav` + `<clip_id>.json` (sidecar: `role`, `workflow`, `group_id`, `prompt`, `duration_s`). `scripts/fetch_stems.py <run_folder> <name>` copies the newest matching `separate` group to `stems/<role>.wav`; `scripts/verify_stems.py <ref.wav> <stems>` checks the sum (expect corr ≈ 0.999).
+- Studio's audio HTTP routes need authentication the sandbox does not have (`/v1/audio/inputs` 401; only `/v1/models` answers keyless at scope `inference`). So register the file on disk instead: `transcribe.py <run> --separate` writes `<id>.wav` + `<id>.json` into Studio's `audio\inputs` folder and prints the `input_id` to pass to `generate_audio`. Inputs expire after 24 h; re-running is idempotent.
+- Stems are in Studio's gallery as `<clip_id>.wav` + `<clip_id>.json` (sidecar: `role`, `workflow`, `group_id`, `prompt`, `duration_s`). `transcribe.py <run> --fetch-stems` copies the newest matching `separate` group to `stems/<role>.wav` and checks the sum (expect corr ≈ 0.999).
 - **Sandbox level**: the whole loop needs read/write to `C:\Users\<user>\.unsloth\studio\audio` and loopback `127.0.0.1:8888`, which the sandbox has at **low** (or full access). At **high** the folder is denied and loopback times out: only the MCP tools work (`list_media`, `generate_audio`), so you can trigger a separation but not copy the WAVs out. The read grant at high is unreliable — do not build on it.
-- The sandbox redirects `HOME`/`USERPROFILE` to the repo, so `~/.unsloth` is not the real path; `scripts/studio_paths.py` recovers the real profile from the working directory. Override with `UNSLOTH_STUDIO_DIR` / `UNSLOTH_AUDIO_INPUTS` / `UNSLOTH_AUDIO_GALLERY`.
+- The sandbox redirects `HOME`/`USERPROFILE` to the repo, so `~/.unsloth` is not the real path; `transcribe.py` recovers the real profile from the working directory. Override with `UNSLOTH_STUDIO_DIR` / `UNSLOTH_AUDIO_GALLERY`.
 - `curl` to loopback is refused by the terminal's command filter and `socket`/`urllib` can trip the python tool's code scanner — use `http.client` with a literal host for an HTTP probe. Terminal and python tool have different confinement; prefer the python tool for these file operations.
 - Stems are 44.1 kHz mono; resample to the reference's rate before comparing. `drums`/`bass` ≈ 0 means the track has no kit / little low end — do not invent those parts.
 

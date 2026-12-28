@@ -20,14 +20,16 @@ run files under `runs/<name>/`.
 
 Long-term memory is the user's Obsidian `Memory` vault (read the recording's
 note and `Transcription bugs and fixes.md` at the start of a run; append
-verified results and verified bugs). For a mixed recording, separate stems
-first with Unsloth Studio's HTDemucs (`generate_audio(workflow="separate")`)
-using the skill's `scripts/` helpers — see
-`.agents/skills/dorico-audio-transcription/references/separation.md`.
+verified results and verified bugs).
 
-The tuning loop is headless: `compare.py render SCORE.musicxml` synthesizes the
-score to WAV without Dorico (one WAV and one events CSV per part), `compare.py
-check` gives the detector ceiling on that render, and `compare.py` compares
-each rendered part with its own stem. Edit the MusicXML and repeat until the
-match is close, then import into Dorico for the final export and check. See
-`.agents/skills/dorico-audio-transcription/references/headless-loop.md`.
+**One command runs the transcription loop:**
+`.agents/skills/dorico-audio-transcription/scripts/transcribe.py <run>`. It
+downloads and converts (`--url`), registers the Studio input and prints the
+`input_id` for Unsloth Studio's HTDemucs `generate_audio(workflow="separate")`
+(`--separate`), fetches and verifies the stems (`--fetch-stems`), then runs the
+tempo/key analysis, Basic Pitch, a MusicXML draft, `compare.py render` and the
+comparison, and writes `report.md`/`report.html` (`--report md|html|both`).
+Stages are recorded in `<run>/run.json`; `--skip` and `--force` control them,
+`--include`/`--exclude` select report sections. See
+`.agents/skills/dorico-audio-transcription/references/headless-loop.md` and
+`separation.md`.

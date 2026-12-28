@@ -223,16 +223,17 @@ unrelated repo files. Debugging and execution notes from a real run
   a time, so on a voice + instruments mix it flips octaves between the vocal
   line and the bass. Unsloth Studio ships HTDemucs as the chat MCP tool
   `generate_audio(workflow="separate")` → `vocals`, `drums`, `bass`, `other`.
-  The skill's `scripts/` folder has the helpers: `register_input.py` (writes
-  the audio-input sidecar into Studio's `audio\inputs`; prints the `input_id`
-  the MCP tool needs — the chat refuses file paths and the audio HTTP routes
-  need auth), `fetch_stems.py <run_folder> <name>` (copies the newest
-  separation group to `stems/<role>.wav`), `verify_stems.py` (sum of stems ≈
-  reference, corr ≈ 0.999), `studio_paths.py` (finds Studio's folder when the
-  sandbox redirects `HOME`). Needs sandbox level **low** (or full access) for
-  read/write of `C:\Users\<user>\.unsloth\studio\audio` and loopback
-  `127.0.0.1:8888`; at high only the MCP tools work. Details:
-  `.agents/skills/dorico-audio-transcription/references/separation.md`.
+  **One command drives the whole loop:** `.agents/skills/dorico-audio-transcription/
+  scripts/transcribe.py <run>`. It downloads and converts (`--url`), registers
+  the Studio input and prints the `input_id` (`--separate`), fetches and
+  verifies the stems (`--fetch-stems`), then runs the analysis, Basic Pitch, a
+  MusicXML draft, `compare.py render` and the comparison, and writes
+  `report.md`/`report.html` (`--report md|html|both`). Stages are recorded in
+  `<run>/run.json`; `--skip` and `--force` control them, `--include`/`--exclude`
+  select report sections. It needs sandbox level **low** (or full access) for
+  read/write of `C:\Users\<user>\.unsloth\studio\audio`; at high only the MCP
+  tools work. Details: `.agents/skills/dorico-audio-transcription/references/
+  separation.md` and `headless-loop.md`.
 - Tempo: spectral-flux autocorrelation peaks at the eighth-note pulse (e.g.
   0.3628 s → quarter 0.7256 s → 82.7 BPM); chroma self-similarity peaking at
   8 quarters supports 4/4. Don't clamp dB spectra with `max(0, dB)` — it
