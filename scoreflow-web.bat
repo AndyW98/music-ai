@@ -1,5 +1,5 @@
 @echo off
-rem Set up the Scoreflow environment if needed and start the web interface.
+rem Set up Scoreflow (environment, engines, model weights) if needed and start the web interface.
 rem Extra arguments go to "python -m scoreflow web".
 setlocal
 cd /d "%~dp0"
@@ -38,21 +38,12 @@ if not exist ".venv\Scripts\python.exe" (
 :have_env
 set "PY=.venv\Scripts\python.exe"
 
-%PY% -c "import scoreflow.web.server" >nul 2>&1
+echo Checking the packages and models ...
+%PY% -m scoreflow.setup
 if errorlevel 1 (
-    echo Installing the requirements ...
-    where uv >nul 2>&1
-    if not errorlevel 1 (
-        uv pip install --python "%PY%" -r requirements.txt
-    ) else (
-        %PY% -m pip install -r requirements.txt
-    )
-    %PY% -c "import scoreflow.web.server" >nul 2>&1
-    if errorlevel 1 (
-        echo The requirements could not be installed. Check your internet connection and run this again.
-        pause
-        exit /b 1
-    )
+    echo Setup failed. Check your internet connection and run this again.
+    pause
+    exit /b 1
 )
 
 %PY% -m scoreflow web %*

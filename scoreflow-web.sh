@@ -1,6 +1,6 @@
 #!/usr/bin/env sh
-# Set up the Scoreflow environment if needed and start the web interface.
-# Extra arguments go to "python -m scoreflow web".
+# Set up Scoreflow (environment, engines, model weights) if needed and start the
+# web interface. Extra arguments go to "python -m scoreflow web".
 set -eu
 
 here=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
@@ -55,17 +55,10 @@ else
     fi
 fi
 
-if ! "$python" -c "import scoreflow.web.server" >/dev/null 2>&1; then
-    echo "Installing the requirements ..."
-    if command -v uv >/dev/null 2>&1; then
-        uv pip install --python "$python" -r requirements.txt
-    else
-        "$python" -m pip install -r requirements.txt
-    fi
-    if ! "$python" -c "import scoreflow.web.server" >/dev/null 2>&1; then
-        echo "The requirements could not be installed. Check your internet connection and run this again." >&2
-        exit 1
-    fi
+echo "Checking the packages and models ..."
+if ! "$python" -m scoreflow.setup; then
+    echo "Setup failed. Check your internet connection and run this again." >&2
+    exit 1
 fi
 
 exec "$python" -m scoreflow web "$@"

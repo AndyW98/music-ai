@@ -12,11 +12,21 @@ Or double-click a launcher in the repository folder: **`scoreflow-web.bat`** on
 Windows, **`scoreflow-web.sh`** on macOS and Linux, or **`scoreflow-web.ps1`** in
 PowerShell (if scripts are blocked, run
 `powershell -ExecutionPolicy Bypass -File .\scoreflow-web.ps1`). Each one does
-the setup for you: it creates `.venv` with the Python 3.12 or later it finds,
-installs `requirements.txt` the first time (with uv when it is installed), then
-starts the page. It needs an internet connection for that first install only.
-Extra arguments go to `scoreflow web`: `scoreflow-web.sh --port 9000` and
-`scoreflow-web.bat --port 9000` work the same as the command above.
+the whole setup for you:
+
+- creates `.venv` with the Python 3.12 or later it finds,
+- installs `requirements.txt`,
+- installs PyTorch (a CUDA build when an NVIDIA GPU is present, otherwise the
+  CPU build), dettato 2.0.1 and Basic Pitch 0.4.0 with ONNX Runtime,
+- downloads the dettato weights into `models/` (about 113 MB),
+- creates `.rubato-venv` and downloads Rubato's checkpoint (`models/rubato.ckpt`,
+  about 800 MB),
+- saves the model folder and Rubato's Python in the page's Setup settings,
+
+then starts the page. It needs an internet connection for the first run only;
+later runs skip whatever is already there. Extra arguments go to `scoreflow web`:
+`scoreflow-web.sh --port 9000` and `scoreflow-web.bat --port 9000` work the same
+as the command above. `models/` and `.rubato-venv/` stay out of Git.
 
 Your browser opens the page. If it does not, use the link in the terminal. Press
 Ctrl+C there to stop the server, which also cancels unfinished work.

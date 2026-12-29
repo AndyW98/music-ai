@@ -1,4 +1,4 @@
-# Set up the Scoreflow environment if needed and start the web interface.
+# Set up Scoreflow (environment, engines, model weights) if needed and start the web interface.
 # Extra arguments go to "python -m scoreflow web".
 # If PowerShell blocks scripts, run: powershell -ExecutionPolicy Bypass -File .\scoreflow-web.ps1
 $ErrorActionPreference = "Stop"
@@ -58,19 +58,10 @@ if (-not (Test-Path -LiteralPath $venv)) {
 }
 $exe = $venv
 
-& $exe -c "import scoreflow.web.server" 2>$null
+Write-Host "Checking the packages and models ..."
+& $exe -m scoreflow.setup
 if ($LASTEXITCODE -ne 0) {
-    Write-Host "Installing the requirements ..."
-    $uv = Get-Command uv -ErrorAction SilentlyContinue | Select-Object -First 1
-    if ($uv) {
-        & $uv.Source pip install --python $exe -r requirements.txt
-    } else {
-        & $exe -m pip install -r requirements.txt
-    }
-    & $exe -c "import scoreflow.web.server" 2>$null
-    if ($LASTEXITCODE -ne 0) {
-        Stop-WithMessage "The requirements could not be installed. Check your internet connection and run this again."
-    }
+    Stop-WithMessage "Setup failed. Check your internet connection and run this again."
 }
 
 & $exe -m scoreflow web @args

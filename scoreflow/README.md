@@ -11,8 +11,10 @@ python -m scoreflow web
 
 From the repository folder you can also run `scoreflow-web.bat` (Windows),
 `scoreflow-web.sh` (macOS and Linux) or `scoreflow-web.ps1` (PowerShell). They
-create `.venv` and install `requirements.txt` if that has not been done yet,
-then start the page, and pass extra arguments to `scoreflow web`.
+create `.venv`, install `requirements.txt`, PyTorch, dettato, Basic Pitch and
+the model weights into `models/`, set up Rubato's own environment, then start
+the page. Later runs skip what is already installed. Extra arguments go to
+`scoreflow web`.
 
 This opens a local page for the whole workflow: upload a recording, transcribe
 it, look at and listen to the notes, write scores and check accuracy. It runs the
