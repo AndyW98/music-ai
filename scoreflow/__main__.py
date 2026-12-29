@@ -34,6 +34,21 @@ def main(argv=None):
     benchmark.add_argument("first", type=Path)
     benchmark.add_argument("second", type=Path)
     benchmark.add_argument("--truth", type=Path, help="Independent MIDI or CSV labels")
+    score = commands.add_parser("score", help="Write MusicXML and MIDI from a performance JSON file")
+    score.add_argument("performance", type=Path)
+    score.add_argument("--qpm", type=float, help="Quarter notes per minute")
+    score.add_argument("--phase-s", type=float,
+                       help="Time in seconds of the first beat of the first full bar")
+    score.add_argument("--meter", choices=["2/4", "3/4", "4/4", "6/8"])
+    score.add_argument("--key", help="For example 'G major' or 'D minor'")
+    score.add_argument("--pickup-q", help="Pickup length in quarters, such as 1 or 1/2")
+    score.add_argument("--grid", choices=["auto", "1", "1/2", "1/4", "1/8", "1/3"], default="auto",
+                       help="Shortest step in quarters. 1/3 writes eighth-note triplets")
+    score.add_argument("--layout", choices=["parts", "piano"], default="parts")
+    score.add_argument("--reduce", action="store_true", help="Keep one voice per staff")
+    score.add_argument("--title")
+    score.add_argument("--output", type=Path,
+                       help="Parent of the new score-NNN folder (default: beside the performance)")
     for command in (doctor, evaluate, benchmark):
         command.add_argument("--output", type=Path, default=Path("outputs"))
     args = parser.parse_args(argv)
@@ -45,6 +60,10 @@ def main(argv=None):
         if args.command == "transcribe":
             from .transcribe import transcribe_audio
             print(transcribe_audio(args))
+            return 0
+        if args.command == "score":
+            from .score import score_performance
+            print(score_performance(args))
             return 0
         if args.command == "doctor":
             from .doctor import inspect_environment, probe_pdf

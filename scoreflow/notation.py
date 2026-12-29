@@ -47,7 +47,10 @@ def quantize(notes, args):
     rhythm = infer_grid(notes, args.qpm, args.phase_s, args.meter, args.key)
     numerator, denominator = map(int, rhythm["meter"].split("/"))
     bar = numerator * DIV * 4 // denominator
-    pickup = Fraction(str(args.pickup_q)) * DIV
+    try:
+        pickup = Fraction(args.pickup_q or 0) * DIV
+    except (ValueError, ZeroDivisionError) as exc:
+        raise ValueError("Pickup must be a number of quarters such as 1 or 1/2") from exc
     if pickup.denominator != 1 or not 0 <= pickup < bar:
         raise ValueError("Pickup must fit inside one measure")
     pitched = [n for n in notes if not n["is_drum"]]
@@ -61,10 +64,12 @@ def quantize(notes, args):
                     for n in pitched) >= .9 * len(pitched)), 6)
     else:
         step = int(Fraction(args.grid) * DIV)
+    if step == 8 and rhythm["meter"] == "6/8":
+        raise ValueError("The triplet grid needs a quarter-note beat, not 6/8")
     if bar % step or pickup % step:
         raise ValueError("Grid must divide the bar and pickup")
     first = min(round(ticks(n["start_s"])/step)*step for n in pitched)
-    if first < 0 and not pickup:
+    if first < 0 and args.pickup_q is None:
         pickup = min(bar-step, -first)
     if first < -pickup:
         raise ValueError("An attack precedes the pickup. Check phase and pickup length")

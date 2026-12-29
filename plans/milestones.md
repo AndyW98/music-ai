@@ -6,7 +6,7 @@ The goal is to turn a local recording into a readable, editable score with an au
 |---|---|---|
 | 1. CPU baseline | Implemented in `116b874` | Offline diagnostics and event scoring |
 | 2. Performance MIDI | Implemented in `2494c66` | Two local engines and paired reports |
-| 3. Readable scores | In progress at `8db323a` | Measured MusicXML, score MIDI, PDF and event maps |
+| 3. Readable scores | In progress. `score` command and tests added, PDF export and review of saved performances remain | Measured MusicXML, score MIDI, PDF and event maps |
 | 4. Mixed recordings | Planned | Compare full mixes and verified stems |
 | 5. Piano evaluation | Planned | Decide whether a piano specialist earns its maintenance cost |
 

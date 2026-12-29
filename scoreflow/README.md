@@ -41,6 +41,38 @@ separately. A Basic Pitch detection caused by percussion still counts as a
 pitched prediction. Use the same input and timing window for both engines.
 Use `evaluate` on a performance JSON file for the detailed labeled report.
 
+## Performance to readable score
+
+```powershell
+python -m scoreflow score runs/take-det/pass-001/performance.json
+python -m scoreflow score runs/take-det/pass-001/performance.json --layout piano --qpm 96 --phase-s 0.12 --meter 4/4 --key "D minor"
+```
+
+Score reads the saved notes and runs no model. Each call makes a new
+`score-NNN` folder beside the performance, or under `--output`, and prints the
+path of its `report.md`. The folder holds:
+
+- `score.musicxml` and `score.mid`, written from the same quantized notes
+- `events.csv`, which gives each written note its bar, beat, voice and the ids
+  of the performed notes behind it. Its times follow the constant score tempo
+- `score.json`, with the options, rhythm estimates and performance hash
+
+Tempo, first beat, meter, key, pickup and grid are estimated unless given. The
+report marks which is which and lists other tempo candidates. Use `--phase-s`
+for the time in seconds of the first downbeat after any pickup, and `--pickup-q` for a
+pickup length in quarters. `--layout piano` puts notes from middle C up on the
+treble staff. `--reduce` keeps one voice per staff and shortens held notes.
+
+Current limits:
+
+- One tempo is used for the whole piece.
+- Bar lines start at the first detected beat unless `--phase-s` is given.
+- The automatic grid picks eighths or sixteenths. Pass `--grid 1/3` for
+  triplets. Triplets and sixteenths cannot be mixed, and 6/8 cannot use 1/3.
+- Accidentals follow the key signature alone, so C# in D minor is written Db.
+- Percussion is counted but left out.
+- PDF export is not available yet. Open the MusicXML in a notation program.
+
 ## Diagnostics and event evaluation
 
 ```powershell
