@@ -5,6 +5,13 @@ import numpy as np
 SPLITS = np.arange(36, 85)  # notes below the split belong to the left hand
 
 
+def needs_two_staves(notes):
+    """Whether a part often plays both well below the treble staff and well above the bass."""
+    pitches = np.array([n["pitch"] for n in notes])
+    fewest = min(np.sum(pitches <= 52), np.sum(pitches >= 64))
+    return bool(fewest >= max(4, .1 * len(pitches)))
+
+
 def split_hands(notes):
     """Return a staff (1 right, 2 left) for every note."""
     order = sorted(range(len(notes)), key=lambda i: notes[i]["start_s"])

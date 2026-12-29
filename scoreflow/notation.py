@@ -7,7 +7,7 @@ import math
 import statistics
 
 from .beats import beat_at, read_beats, time_at
-from .hands import split_hands
+from .hands import needs_two_staves, split_hands
 from .rhythm import infer_grid
 
 DIV = 24  # quarter note, supports 32nds and eighth-note triplets
@@ -90,11 +90,17 @@ def quantize(notes, args):
     period = 60 / rhythm["qpm"]
     def ticks(seconds):
         return float(beat_at(seconds, rhythm["beat_times"]) + rhythm["first_beat"]) * DIV
-    hands = dict(zip(map(id, pitched), split_hands(pitched))) if args.layout == "piano" else {}
+    def name(n):
+        return "Piano" if args.layout == "piano" else f"{n['part'].title()} {n['track']+1}"
+    members = defaultdict(list)
+    for n in pitched:
+        members[name(n)].append(n)
+    hands = {}
+    for group in members.values():
+        if args.layout == "piano" or needs_two_staves(group):
+            hands.update(zip(map(id, group), split_hands(group)))
     def place(n):
-        if args.layout == "piano":
-            return "Piano", hands[id(n)]
-        return f"{n['part'].title()} {n['track']+1}", 1
+        return name(n), hands.get(id(n), 1)
     everywhere = args.grid == "1/3"
     if everywhere and rhythm["meter"] == "6/8":
         raise ValueError("The triplet grid needs a quarter-note beat, not 6/8")

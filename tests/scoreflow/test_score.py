@@ -367,3 +367,24 @@ def test_clipped_quarter_beside_sixteenths_stays_a_quarter(score):
 def test_dotted_eighth_into_sixteenth_is_kept(score):
     notes = [*[note(i, i + 1, 50) for i in range(20)], note(20, 20.78, 72), note(20.75, 21, 74)]
     assert written(score(notes, *FIXED))[-2:] == [(20, 20.75), (20.75, 21)]
+
+
+def test_wide_part_gets_two_staves(score):
+    wide = [note(i, i + 1, p) for i in range(8) for p in (40, 47, 67, 72)]
+    folder = score(wide, *FIXED)
+    assert measures(folder)[0].findtext("attributes/staves") == "2"
+    assert [c.findtext("sign") for c in measures(folder)[0].iter("clef")] == ["G", "F"]
+    assert {(int(r["pitch"]) < 60, r["staff"]) for r in event_rows(folder)} == {
+        (True, "2"), (False, "1")}
+
+
+def test_wide_part_does_not_change_other_parts(score):
+    wide = [note(i, i + 1, p) for i in range(8) for p in (40, 47, 67, 72)]
+    tune = [dict(n, track=1, part="Vocals") for n in SCALE]
+    root = ET.parse(score([*wide, *tune], *FIXED) / "score.musicxml").getroot()
+    assert [p.findtext("measure/attributes/staves") for p in root.findall("part")] == ["2", None]
+
+
+def test_few_low_notes_keep_one_staff(score):
+    folder = score([*SCALE, *[note(8 + i, 9 + i, 72) for i in range(8)], note(0, 1, 45)], *FIXED)
+    assert measures(folder)[0].find("attributes/staves") is None

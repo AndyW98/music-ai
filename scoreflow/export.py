@@ -151,7 +151,7 @@ def write_score(folder, title, parts, lengths, rhythm, piano):
         pid = f"P{index}"
         tag(tag(listing, "score-part", id=pid), "part-name", name)
         part = tag(root, "part", id=pid)
-        staff_count = 2 if piano else 1
+        staff_count = 2 if piano or any(staff == 2 for staff in staves) else 1
         inst = pretty_midi.Instrument(0, name=name)
         midi.instruments.append(inst)
         for events in staves.values():
@@ -171,10 +171,10 @@ def write_score(folder, title, parts, lengths, rhythm, piano):
                 time = tag(attrs, "time")
                 tag(time, "beats", top)
                 tag(time, "beat-type", bottom)
-                if piano:
+                if staff_count == 2:
                     tag(attrs, "staves", 2)
                 for staff in range(1,staff_count+1):
-                    bass = staff == 2 or (not piano and statistics.median(
+                    bass = staff == 2 or (staff_count == 1 and statistics.median(
                         e["pitch"] for e in staves[1]) < 57)
                     clef = tag(attrs, "clef", number=str(staff))
                     tag(clef, "sign", "F" if bass else "G")

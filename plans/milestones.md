@@ -42,7 +42,9 @@ Position in the bar is right for only 44-67% of notes, so bar lines remain the w
 
 Start with supplied stems in a new run. Verify source ID, length, lag and summed-waveform correlation. Add optional Studio HTDemucs handoff using an explicit separation group. Compare direct inference, oracle stems and estimated stems over identical ranges. Count duplicates and cross-track leakage. Keep the direct route unless a class gains at least 0.03 absolute part-aware F1 with no increase in duplicates. Never combine both routes blindly.
 
-First result, with Basic Pitch on four generated three-part mixes and their exact stems. Stems raised onset/pitch F1 from 0.55-0.56 to 0.60-0.62, and F1 with ends from 0.41-0.44 to 0.59-0.61. They also gave 11-12 cross-track duplicates per piece, so the direct route stays the default. Separated stems from a real recording have not been measured.
+First result, with Basic Pitch on four generated three-part mixes and their exact stems. Stems raised onset/pitch F1 from 0.55-0.56 to 0.60-0.62, and F1 with ends from 0.41-0.44 to 0.59-0.61. They also gave 11-12 cross-track duplicates per piece, so the direct route stays the default.
+
+First real recording, a mix of voice and instruments under three minutes long, separated with Spleeter because Studio was unavailable. The stems passed the sum check (correlation 1.000). There are no labels, so accuracy is unknown. Direct inference gave 2,102 notes and the stems 2,761, with 95 cross-track duplicates and 0.61 agreement F1 between the routes. About a third of the notes in the "other" stem start together with a lower note at an overtone interval, so many may be false. The estimated 92.01 BPM matches the drum stem, which was not used for the estimate. Studio HTDemucs stems have not been tried.
 
 ## 5. Decide on a piano specialist
 

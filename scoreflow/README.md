@@ -112,7 +112,9 @@ Tempo, first beat, meter, key, pickup and grid are estimated unless given. The
 report marks which is which and lists other tempo candidates. Use `--phase-s`
 for the time in seconds of the first downbeat after any pickup, and `--pickup-q` for a
 pickup length in quarters. `--layout piano` splits the hands at a pitch that
-moves with the music. `--reduce` keeps one voice per staff and shortens held notes.
+moves with the music. In the other layout, a part gets two staves when at least
+10% of its notes (and at least four) are E3 or lower, and as many are E4 or
+higher. `--reduce` keeps one voice per staff and shortens held notes.
 
 Add `--engrave pdf` for a `score.pdf` made by a local MuseScore. It is found on
 PATH or in its usual install folder. Pass `--musescore PATH` otherwise. The
