@@ -97,3 +97,23 @@ def test_worker_error_is_shown(worker, monkeypatch, capsys):
     with pytest.raises(SystemExit):
         go()
     assert "No module named rubato" in capsys.readouterr().err
+
+
+def test_doctor_checks_the_worker(tmp_path, monkeypatch, capsys):
+    monkeypatch.setattr(rubato, "call", lambda command: 'noise\n{"version": "1.0", "torch": "2", "cuda": false}\n')
+    (tmp_path / "rubato.ckpt").write_bytes(b"other")
+    command = ["doctor", "--device", "cpu", "--worker", __file__]
+    assert main(command) == 0
+    found = json.loads(capsys.readouterr().out)["rubato"]
+    assert found == {"version": "1.0", "torch": "2", "cuda": False, "checkpoint": None}
+    assert main([*command, "--models-dir", str(tmp_path)]) == 2
+    status = json.loads(capsys.readouterr().out)
+    assert status["rubato"]["checkpoint"] is False and "checksum" in status["errors"][0]
+
+
+def test_doctor_explains_a_broken_worker(monkeypatch, capsys):
+    def broken(command):
+        raise ValueError("Rubato worker failed: No module named rubato")
+    monkeypatch.setattr(rubato, "call", broken)
+    assert main(["doctor", "--device", "cpu", "--worker", __file__]) == 2
+    assert "No module named rubato" in json.loads(capsys.readouterr().out)["errors"][0]

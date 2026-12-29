@@ -26,6 +26,17 @@ def call(command):
         raise ValueError(f"Rubato worker failed: {detail}") from exc
 
 
+def inspect(worker, models_dir, digest):
+    """Versions in the worker's environment, and whether the checkpoint is release v1."""
+    worker = Path(worker).absolute()
+    if not worker.is_file():
+        raise ValueError(f"No worker at {worker}")
+    info = json.loads(call([worker, "-c", PROBE]).strip().splitlines()[-1])
+    weights = Path(models_dir or ".") / "rubato.ckpt"
+    found = models_dir is not None and weights.is_file()
+    return dict(info, checkpoint=digest(weights) == CHECKPOINT_SHA256 if found else None)
+
+
 def load(worker, models_dir, device, digest):
     if worker is None:
         raise ValueError("rubato requires --worker with the Python of its own environment")

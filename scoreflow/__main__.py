@@ -15,6 +15,8 @@ def main(argv=None):
     doctor.add_argument("--models-dir", type=Path, help="Hash local model files recursively")
     doctor.add_argument("--probe-pdf", action="store_true", help="Run a one-bar MuseScore export")
     doctor.add_argument("--musescore", type=Path)
+    doctor.add_argument("--worker", type=Path,
+                        help="Python of the separate environment that has Rubato")
     evaluate = commands.add_parser("evaluate", help="Score pitched MIDI or CSV events")
     evaluate.add_argument("prediction", type=Path)
     evaluate.add_argument("--truth", required=True, type=Path)
@@ -64,6 +66,12 @@ def main(argv=None):
     score.add_argument("--engrave", choices=["none", "pdf"], default="none")
     score.add_argument("--musescore", type=Path, help="MuseScore executable for --engrave pdf")
     score.add_argument("--engrave-timeout", type=float, default=120, metavar="SECONDS")
+    engrave = commands.add_parser("engrave", help="Make a PDF from an existing MusicXML score")
+    engrave.add_argument("score", type=Path)
+    engrave.add_argument("--musescore", type=Path)
+    engrave.add_argument("--output", type=Path,
+                         help="Parent of the new pdf-NNN folder (default: beside the score)")
+    engrave.add_argument("--engrave-timeout", type=float, default=120, metavar="SECONDS")
     scores = commands.add_parser("compare-scores", help="Compare MusicXML scores with a correct one")
     scores.add_argument("scores", nargs="+", type=Path)
     scores.add_argument("--truth", required=True, type=Path)
@@ -83,6 +91,10 @@ def main(argv=None):
             from .web.server import serve
             return serve(args.host, args.port, not args.no_browser, args.allow_dir,
                          args.allow_remote)
+        if args.command == "engrave":
+            from .engrave import engrave_score
+            print(engrave_score(args.score, args.musescore, args.output, args.engrave_timeout))
+            return 0
         if args.command == "benchmark":
             from .benchmark import benchmark as compare_runs
             print(compare_runs(args.first, args.second, args.truth, args.output))
@@ -105,6 +117,15 @@ def main(argv=None):
         if args.command == "doctor":
             from .doctor import inspect_environment, probe_pdf
             info = inspect_environment(args.device, args.models_dir)
+            if args.worker:
+                from . import rubato
+                from .transcribe import digest
+                try:
+                    info["rubato"] = rubato.inspect(args.worker, args.models_dir, digest)
+                    if info["rubato"]["checkpoint"] is False:
+                        info["errors"].append("rubato.ckpt does not match the v1 release checksum")
+                except (OSError, ValueError) as exc:
+                    info["errors"].append(str(exc))
             if args.musescore:
                 info["musescore"] = str(args.musescore.resolve(strict=True))
             if args.probe_pdf and not info["errors"]:

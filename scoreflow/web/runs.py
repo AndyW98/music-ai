@@ -65,12 +65,53 @@ class Runs:
 
     def one_pass(self, folder):
         found = dict(name=folder.name, files=list_files(folder, self.root),
+                     pdfs=[f for made in folders(folder, "pdf-") for f in list_files(made, self.root)],
                      scores=[self.score(f) for f in folders(folder, "score-")])
         try:
             found |= self.summary(folder / "performance.json")
         except (OSError, ValueError, KeyError, TypeError, AttributeError) as exc:
             found["error"] = f"performance.json is missing or damaged ({exc})"
         return found
+
+    def detail(self, folder):
+        """One pass with its notes as [id, track, start, end, pitch, velocity] rows."""
+        found = self.one_pass(folder)
+        if "error" in found:
+            return found
+        data = read_json(folder / "performance.json")
+        tracks = {}
+        for n in data["notes"]:
+            t = tracks.setdefault(n["track"], dict(track=n["track"], part=n["part"], notes=0,
+                                  is_drum=n["is_drum"], program=n.get("program"),
+                                  low=n["pitch"], high=n["pitch"]))
+            t["notes"] += 1
+            t["low"], t["high"] = min(t["low"], n["pitch"]), max(t["high"], n["pitch"])
+        info = data.get("info")
+        plain = {k: v for k, v in (info if isinstance(info, dict) else {}).items()
+                 if isinstance(v, (str, int, float))}
+        facts = {k: data.get(k) for k in ("version", "inference_s", "load_s", "peak_process_bytes",
+                                          "peak_cuda_bytes", "fallback_reason", "original",
+                                          "separation")}
+        return found | dict(facts=facts, info=plain, tracks=sorted(tracks.values(), key=lambda t: t["track"]),
+                            rows=[[n["id"], n["track"], round(n["start_s"], 4), round(n["end_s"], 4),
+                                   n["pitch"], n["velocity"]] for n in data["notes"]])
+
+    def outputs(self):
+        """Report folders under outputs/, newest first."""
+        found = []
+        for folder in folders(self.root / "outputs"):
+            kind, dash, _ = folder.name.rpartition("-")
+            if dash:
+                found.append(dict(name=folder.name, kind=kind, files=list_files(folder, self.root),
+                                  modified=folder.stat().st_mtime))
+        return sorted(found, key=lambda o: -o["modified"])[:200]
+
+    def uploads(self):
+        found = [p for p in (self.root / "work" / "uploads").glob("*/*")
+                 if p.is_file() and p.suffix != ".part"]
+        found.sort(key=lambda p: -p.stat().st_mtime)
+        return [dict(name=p.name, path=p.relative_to(self.root).as_posix(), bytes=p.stat().st_size)
+                for p in found]
 
     def list(self):
         """Every folder under runs/, newest first, including unfinished ones."""

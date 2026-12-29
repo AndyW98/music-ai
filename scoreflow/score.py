@@ -24,10 +24,10 @@ def load_notes(path):
         raise ValueError("Expected Scoreflow performance JSON") from exc
 
 
-def next_folder(root):
+def next_folder(root, prefix="score-"):
     root.mkdir(parents=True, exist_ok=True)
     for number in itertools.count(1):
-        folder = root / f"score-{number:03d}"
+        folder = root / f"{prefix}{number:03d}"
         try:
             folder.mkdir()
         except FileExistsError:

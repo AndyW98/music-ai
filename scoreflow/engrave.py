@@ -19,6 +19,22 @@ def find_musescore(path=None):
             or next((p for p in INSTALLED if Path(p).is_file()), None))
 
 
+def engrave_score(source, musescore, output, timeout):
+    """Make a PDF from an existing MusicXML file in a new pdf-NNN folder."""
+    from .score import next_folder
+    if not source.is_file():
+        raise ValueError(f"No score at {source}")
+    executable = find_musescore(musescore)
+    if not executable:
+        raise ValueError("MuseScore not found. Pass its path with --musescore")
+    folder = next_folder(output or source.parent, "pdf-")
+    try:
+        return export_pdf(executable, source, folder / f"{source.stem}.pdf", timeout)
+    except (OSError, ValueError, subprocess.SubprocessError):
+        folder.rmdir()
+        raise
+
+
 def export_pdf(executable, source, pdf, timeout):
     """Write ``pdf``, or raise and leave no partial file behind."""
     env = dict(os.environ)

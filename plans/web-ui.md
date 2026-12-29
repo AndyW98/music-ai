@@ -123,8 +123,8 @@ cannot send custom headers. `POST` requests also need the token in an
   names are checked with the same regex the CLI uses
   (`[A-Za-z0-9_-][A-Za-z0-9_.-]*`, no trailing dot) before a job starts.
 - **Cancel.** On POSIX the child gets its own process group and is killed with
-  `SIGTERM` then `SIGKILL`; on Windows `CTRL_BREAK_EVENT` then `TerminateProcess`.
-  Rubato runs as a grandchild process, so check that it ends too.
+  `SIGTERM` then `SIGKILL`; on Windows `taskkill /T /F` ends the whole process
+  tree, which includes Rubato's own process. Not yet tried on a Windows machine.
 - **Failed and cancelled runs.** `transcribe` creates `runs/<name>/` after the
   model loads and `pass-001/` only after inference. A run that fails or is
   cancelled in between leaves a folder with no pass (perhaps with excerpt audio),
@@ -138,9 +138,11 @@ cannot send custom headers. `POST` requests also need the token in an
 Inference is minutes long (dettato on a 164 s mix took ~4 min on CPU, Rubato
 ~20 s per excerpt), so every command runs as a background job.
 
-- One job at a time by default, with a FIFO queue and a `max_parallel` setting
-  (default 1) because inference saturates the CPU. `score` and `evaluate` are
-  short and may run beside a transcription.
+- Two FIFO lanes. Transcriptions run one at a time, because inference saturates
+  the CPU. Every other command is short and uses a second lane beside it.
+- The job list is saved to `work/web/jobs.json`. Jobs that were unfinished when
+  the server stopped are shown as interrupted. Stopping the server cancels
+  running jobs, so no command keeps running unseen.
 - A job records: id, argv, cwd, state (`queued|running|done|failed|cancelled`),
   start/end time, exit code, stdout/stderr lines, and the artifact paths parsed
   from the last stdout line plus a directory scan of the folder it names.
@@ -435,9 +437,7 @@ the network.
 
 ## 10. Phases
 
-Phase 1 is implemented. It has only `GET` requests, so the `POST` header check and
-its `<meta>` tag come with the first `POST` in phase 2, as does the uploads folder's
-first use.
+Phases 1 and 2 are implemented.
 
 | Phase | Deliverable | Done when |
 |---|---|---|
@@ -454,11 +454,11 @@ first use.
 - **Long jobs and the browser:** a 20-minute dettato run on a full song means
   the page must survive a refresh. Jobs live in the server, not the page, so a
   refresh re-attaches by id; but a server restart loses a running job's
-  process. The orphaned `runs/<name>/` is still listed. Decide whether to
-  record jobs to `work/web/jobs.json` so they can be listed after a restart.
+  process. The orphaned `runs/<name>/` is still listed, and the saved job list
+  shows it as interrupted.
 - **CPU contention:** inference uses every core; running `score` beside it is
   fine, two transcriptions are not. The queue default of 1 handles this.
-- **Windows process cancel:** `CTRL_BREAK_EVENT` needs a new process group;
+- **Windows process cancel:** `taskkill /T` is used;
   verify on the real machine that a cancelled dettato leaves no python child.
 - **Model paths:** the models dir is a Windows path in settings; validate it
   with `doctor --models-dir` before offering the engine.

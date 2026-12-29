@@ -73,3 +73,34 @@ def test_no_pdf_unless_requested(performance, monkeypatch, capsys):
     calls = fake(monkeypatch)
     assert main(["score", str(performance)]) == 0
     assert not calls
+
+
+def test_engrave_existing_score(tmp_path, monkeypatch, capsys):
+    calls = fake(monkeypatch)
+    source = tmp_path / "rubato.musicxml"
+    source.write_text("<score-partwise/>")
+    for number in ("001", "002"):
+        assert main(["engrave", str(source), "--musescore", __file__]) == 0
+        pdf = Path(capsys.readouterr().out.strip())
+        assert pdf == tmp_path / f"pdf-{number}" / "rubato.pdf" and pdf.is_file()
+    assert calls[0][0][3] == str(source.resolve())
+
+
+def test_engrave_failure_leaves_nothing(tmp_path, monkeypatch, capsys):
+    source = tmp_path / "a.musicxml"
+    source.write_text("<score-partwise/>")
+    fake(monkeypatch, error=subprocess.TimeoutExpired("MuseScore", 120))
+    for path in (source, tmp_path / "missing.musicxml"):
+        with pytest.raises(SystemExit) as error:
+            main(["engrave", str(path), "--musescore", __file__])
+        assert error.value.code == 2
+    assert [p.name for p in tmp_path.iterdir()] == ["a.musicxml"]
+
+
+def test_engrave_needs_musescore(tmp_path, monkeypatch, capsys):
+    monkeypatch.setattr("scoreflow.engrave.shutil.which", lambda name: None)
+    monkeypatch.setattr("scoreflow.engrave.INSTALLED", ())
+    (tmp_path / "a.musicxml").write_text("<score-partwise/>")
+    with pytest.raises(SystemExit):
+        main(["engrave", str(tmp_path / "a.musicxml")])
+    assert "MuseScore not found" in capsys.readouterr().err

@@ -9,20 +9,27 @@ from pathlib import Path
 import platform
 import re
 import secrets
+import signal
 import socketserver
 import subprocess
 import sys
 import threading
 import time
-from urllib.parse import parse_qs, quote, urlsplit
+import uuid
+from urllib.parse import parse_qs, quote, unquote, urlsplit
 import webbrowser
 
-from .runs import Runs
+from . import commands
+from .audio import describe, peaks
+from .interview import catalogue, plan
+from .jobs import Jobs, cli_program, command_environment
+from .runs import Runs, list_files
+from .store import Store
 
 STATIC = Path(__file__).parent / "static"
-PAGES = {"/": ("index.html", "text/html; charset=utf-8"),
-         "/app.css": ("app.css", "text/css; charset=utf-8"),
-         "/app.js": ("app.js", "text/javascript; charset=utf-8")}
+KINDS = {".css": "text/css; charset=utf-8", ".js": "text/javascript; charset=utf-8"}
+PAGES = {"/" + p.relative_to(STATIC).as_posix(): (p, KINDS[p.suffix])
+         for p in STATIC.rglob("*") if p.suffix in KINDS}
 PAGE_POLICY = "default-src 'self'; img-src 'self' data:; frame-ancestors 'none'; base-uri 'none'; form-action 'none'"
 TEXT = "text/plain; charset=utf-8"
 # Everything else is a download, so a file can never run script as this site.
@@ -31,6 +38,8 @@ INLINE = {".json": "application/json", ".pdf": "application/pdf", ".wav": "audio
           ".txt": TEXT, ".csv": TEXT, ".musicxml": TEXT}
 LOOPBACK = ("127.0.0.1", "localhost")
 PORTS_TO_TRY = 20
+UPLOAD_LIMIT = 2 << 30
+FORM_LIMIT = 1 << 16
 DOCTOR_CACHE_S = 30
 DOCTOR_TIMEOUT_S = 180
 LOCKED = ("This page needs the link printed by the Scoreflow server. Open that link again. "
@@ -38,9 +47,17 @@ LOCKED = ("This page needs the link printed by the Scoreflow server. Open that l
 
 
 class Problem(Exception):
-    def __init__(self, status, message):
+    def __init__(self, status, message, **details):
         super().__init__(message)
-        self.status = status
+        self.status, self.details = status, details
+
+
+def safe_name(name):
+    """A file name that every system accepts, without any folder part."""
+    name = re.sub(r'[<>:"|?*\x00-\x1f]', "_", re.split(r"[\\/]", name)[-1]).rstrip(". ")[-150:]
+    if re.fullmatch(r"(?i)(con|prn|aux|nul|com\d|lpt\d)(\..*)?", name):
+        name = "_" + name
+    return name.lstrip(". ") or "file"
 
 
 class Server(ThreadingHTTPServer):
@@ -53,7 +70,7 @@ class Server(ThreadingHTTPServer):
         socketserver.TCPServer.server_bind(self)
         self.server_name, self.server_port = self.server_address[:2]
 
-    def prepare(self, root, allow_dirs):
+    def prepare(self, root, allow_dirs, program):
         self.root = root.resolve()
         self.token = secrets.token_urlsafe(24)
         # Browsers share cookies between ports, so name the port.
@@ -62,7 +79,15 @@ class Server(ThreadingHTTPServer):
         self.folders = [self.root / "runs", self.root / "outputs", self.root / "work" / "uploads",
                         *(Path(os.path.abspath(d)) for d in allow_dirs)]
         self.runs = Runs(self.root)
+        self.settings = Store(self.root / "work" / "web" / "settings.json")
+        self.run_settings = Store(self.root / "work" / "web" / "runs.json")
+        self.jobs, self.start_lock = Jobs(self.root, program), threading.Lock()
         self.doctor_lock, self.doctor_results = threading.Lock(), {}
+
+    def server_close(self):
+        super().server_close()
+        if hasattr(self, "jobs"):
+            self.jobs.close()
 
     @property
     def url(self):
@@ -88,18 +113,18 @@ class Server(ThreadingHTTPServer):
         command = [sys.executable, "-m", "scoreflow", "doctor", "--device", device]
         if models_dir:
             command += [f"--models-dir={models_dir}"]
+        for name in ("worker", "musescore"):
+            if self.settings.data.get(name):
+                command += [f"--{name}={self.settings.data[name]}"]
         if probe_pdf:
             command += ["--probe-pdf"]
         with self.doctor_lock:
             known = self.doctor_results.get(tuple(command))
             if known and time.monotonic() - known[0] < DOCTOR_CACHE_S:
                 return known[1]
-            package = str(Path(__file__).resolve().parents[2])
-            paths = [package, *filter(None, [os.environ.get("PYTHONPATH")])]
-            env = dict(os.environ, PYTHONUTF8="1", PYTHONUNBUFFERED="1",
-                       PYTHONPATH=os.pathsep.join(paths))
             try:
-                done = subprocess.run(command, cwd=self.root, env=env, capture_output=True,
+                done = subprocess.run(command, cwd=self.root, env=command_environment(),
+                                      capture_output=True,
                                       stdin=subprocess.DEVNULL, text=True, encoding="utf-8",
                                       errors="replace", timeout=DOCTOR_TIMEOUT_S)
                 # Exit 2 with JSON means that the check worked and found problems.
@@ -117,11 +142,90 @@ class Server(ThreadingHTTPServer):
                 return metadata.version(package)
             except metadata.PackageNotFoundError:
                 return None
-        # Rubato lives in its own environment, which this server cannot see.
+        settings, engines = self.settings.data, {}
+        for name in ("basic-pitch", "dettato"):
+            reason = None if installed(name) else f"{name} is not installed for this Python"
+            if name == "dettato" and not reason and not settings.get("models_dir"):
+                reason = "Set the models folder for dettato in Setup"
+            engines[name] = dict(version=installed(name), ready=not reason, reason=reason)
+        reason = commands.rubato_problem(settings)
+        engines["rubato"] = dict(version=None, ready=not reason, reason=reason)
         return dict(root=str(self.root), python=platform.python_version(),
                     interpreter=sys.executable, folders=[str(f) for f in self.folders],
-                    engines={"basic-pitch": installed("basic-pitch"),
-                             "dettato": installed("dettato"), "rubato": None})
+                    engines=engines, ffmpeg=bool(commands.find_ffmpeg()))
+
+    def find(self, value):
+        if not isinstance(value, str):
+            raise Problem(400, "Choose a file")
+        return self.artifact(value)
+
+    def relative(self, path):
+        return path.relative_to(self.root).as_posix() if path.is_relative_to(self.root) else str(path)
+
+    def list_runs(self):
+        saved, active = self.run_settings.data, self.jobs.active_runs()
+        return [run | dict(settings=saved.get(run["name"]), running=run["name"] in active)
+                for run in self.runs.list()]
+
+    def run_detail(self, name, number):
+        folder = self.root / "runs" / name / number
+        if not re.fullmatch(commands.RUN_NAME, name) or not re.fullmatch(r"pass-\d+", number) \
+                or not folder.is_dir():
+            raise Problem(404, "No such run")
+        return self.runs.detail(folder) | dict(run=name, settings=self.run_settings.data.get(name))
+
+    def free_name(self, name, taken):
+        """The next name that no folder or waiting job uses."""
+        base, _, tail = name.rpartition("-")
+        base, number = (base, int(tail)) if base and re.fullmatch(r"\d{1,6}", tail) else (name, 1)
+        while (new := f"{base}-{(number := number + 1)}") in taken or (self.root / "runs" / new).exists():
+            pass
+        return new
+
+    def start(self, kind, form):
+        argv = commands.BUILD[kind](form, self.find, self.settings.data)
+        if form.get("preview") is True:
+            return {"command": commands.display(argv)}
+        form = {k: v for k, v in form.items() if k != "preview"}
+        if kind != "transcribe":
+            return {"id": self.jobs.start(kind, argv, form=form).id}
+        choices = form.get("score") if isinstance(form.get("score"), dict) else {}
+        choices = {k: v for k, v in commands.score_options(choices).items() if v}
+        run = commands.text(form, "run")
+        with self.start_lock:
+            taken = self.jobs.active_runs()
+            if run in taken or (self.root / "runs" / run).exists():
+                raise Problem(409, f"A run named {run} already exists",
+                              suggestion=self.free_name(run, taken))
+            words = form.get("words") if isinstance(form.get("words"), list) else []
+            self.run_settings.update(**{run: dict(form=form, score=choices, words=words)})
+            return {"id": self.jobs.start(kind, argv, run=run, form=form).id}
+
+    def convert(self, form):
+        source = self.find(form.get("audio"))
+        folder = self.root / "work" / "uploads" / uuid.uuid4().hex
+        target = folder / f"{safe_name(source.stem)}.wav"
+        program, argv = commands.convert(source, target)
+        folder.mkdir(parents=True)
+        return {"id": self.jobs.start("convert", argv, program=program, form=form,
+                                      target=self.relative(target)).id}
+
+    def job_view(self, job):
+        found = self.jobs.view(job)
+        if job.path and (self.root / job.path).is_file():
+            folder = (self.root / job.path).parent
+            found["folder"] = self.relative(folder)
+            if job.kind != "convert" and folder.is_relative_to(self.root):
+                found["files"] = list_files(folder, self.root)
+            if job.kind == "transcribe":
+                found["pass"] = folder.name
+        return found
+
+    def job(self, name):
+        job = self.jobs.jobs.get(name)
+        if not job:
+            raise Problem(404, "No such job")
+        return job
 
 
 def byte_range(header, size):
@@ -175,11 +279,19 @@ class Handler(BaseHTTPRequestHandler):
         return False
 
     def do_GET(self):
+        self.guard(self.answer)
+
+    def do_POST(self):
+        self.guard(self.change)
+
+    def guard(self, action):
         self.started = False
         try:
-            self.answer()
+            action()
         except Problem as exc:
-            self.reply({"error": str(exc)}, status=exc.status)
+            self.reply({"error": str(exc)} | exc.details, status=exc.status)
+        except commands.Invalid as exc:
+            self.reply({"error": str(exc)}, status=400)
         except (ConnectionError, TimeoutError):
             self.close_connection = True  # the browser went away
         except Exception as exc:  # keep serving, and tell the page
@@ -187,6 +299,80 @@ class Handler(BaseHTTPRequestHandler):
             print(f"Scoreflow web error ({type(exc).__name__}: {exc})", file=sys.stderr)
             if not self.started:
                 self.reply({"error": f"Server error ({type(exc).__name__}: {exc})"}, status=500)
+
+    def body(self, limit):
+        length = self.headers.get("Content-Length", "")
+        if not length.isdecimal():
+            self.close_connection = True
+            raise Problem(400, "Missing content length")
+        if int(length) > limit:
+            self.close_connection = True
+            raise Problem(413, f"This is larger than the limit of {limit:,} bytes")
+        return int(length)
+
+    def change(self):
+        """Every request that starts or saves something."""
+        self.close_connection = True  # an error may leave part of the body unread
+        if self.headers.get("Host", "").lower() not in self.server.hosts:
+            raise Problem(403, "Unexpected host name")
+        sent = self.headers.get("X-SF-Token", "").encode()
+        if not self.allowed() or not secrets.compare_digest(sent, self.server.token.encode()):
+            raise Problem(403, LOCKED)
+        address = urlsplit(self.path)
+        if address.path == "/api/upload":
+            query = parse_qs(address.query)
+            return self.upload(safe_name(query.get("name", [""])[0]))
+        size = self.body(FORM_LIMIT)
+        if self.headers.get("Content-Type", "").split(";")[0] != "application/json":
+            raise Problem(400, "Send JSON")
+        try:
+            form = json.loads(self.rfile.read(size))
+        except ValueError as exc:
+            raise Problem(400, "Send valid JSON") from exc
+        if not isinstance(form, dict):
+            raise Problem(400, "Send a JSON object")
+        server, path = self.server, address.path
+        if path == "/api/settings":
+            self.reply(server.settings.update(**commands.check_settings(form)))
+        elif path == "/api/interview":
+            engines = {name: e["ready"] for name, e in server.state()["engines"].items()}
+            try:
+                found = plan(form, engines)
+            except ValueError as exc:
+                raise Problem(400, str(exc)) from exc
+            chosen = commands.score_options(form | found["score"])
+            self.reply(found | {"score": {k: v for k, v in chosen.items() if v}})
+        elif path == "/api/convert":
+            self.reply(server.convert(form))
+        elif match := re.fullmatch(r"/api/jobs/(\w+)/cancel", path):
+            job = server.job(match[1])
+            if not server.jobs.cancel(job):
+                raise Problem(409, "This job has already ended")
+            self.reply(server.job_view(job))
+        elif path.removeprefix("/api/") in commands.BUILD and path.startswith("/api/"):
+            self.reply(server.start(path.removeprefix("/api/"), form))
+        else:
+            raise Problem(404, "No such action")
+
+    def upload(self, name):
+        left = self.body(UPLOAD_LIMIT)
+        folder = self.server.root / "work" / "uploads" / uuid.uuid4().hex
+        folder.mkdir(parents=True)
+        part = folder / (name + ".part")
+        try:
+            with part.open("xb") as stream:
+                while left:
+                    block = self.rfile.read(min(left, 1 << 20))
+                    if not block:
+                        raise ConnectionError("The upload stopped early")
+                    stream.write(block)
+                    left -= len(block)
+            path = part.rename(folder / name)
+        except BaseException:
+            part.unlink(missing_ok=True)
+            folder.rmdir()
+            raise
+        self.reply(dict(name=name, path=self.server.relative(path), audio=describe(path)))
 
     def answer(self):
         if self.headers.get("Host", "").lower() not in self.server.hosts:
@@ -202,17 +388,40 @@ class Handler(BaseHTTPRequestHandler):
             if address.path == "/":
                 return self.reply(LOCKED.encode(), TEXT, 403)
             raise Problem(403, LOCKED)
+        if address.path == "/":
+            # Only this page can read the token, because other sites cannot read our replies.
+            page = (STATIC / "index.html").read_text(encoding="utf-8")
+            return self.reply(page.replace("{{token}}", self.server.token).encode(),
+                              "text/html; charset=utf-8", Content_Security_Policy=PAGE_POLICY)
         if address.path in PAGES:
-            name, kind = PAGES[address.path]
-            return self.reply((STATIC / name).read_bytes(), kind,
-                              Content_Security_Policy=PAGE_POLICY)
+            path, kind = PAGES[address.path]
+            return self.reply(path.read_bytes(), kind)
         if address.path == "/api/state":
             return self.reply(self.server.state())
         if address.path == "/api/runs":
-            return self.reply({"runs": self.server.runs.list()})
+            return self.reply({"runs": self.server.list_runs()})
+        if match := re.fullmatch(r"/api/runs/([^/]+)/([^/]+)", address.path):
+            return self.reply(self.server.run_detail(unquote(match[1]), match[2]))
+        if address.path == "/api/outputs":
+            return self.reply({"outputs": self.server.runs.outputs()})
+        if address.path == "/api/uploads":
+            return self.reply({"files": self.server.runs.uploads()})
+        if address.path == "/api/audio":
+            path = self.server.artifact(query.get("path"))
+            info = describe(path)
+            return self.reply(dict(info, peaks=peaks(path)) if info else {"duration_s": None})
+        if address.path == "/api/settings":
+            return self.reply(self.server.settings.data)
+        if address.path == "/api/interview":
+            return self.reply(catalogue())
+        if address.path == "/api/jobs":
+            return self.reply({"jobs": self.server.jobs.list()})
+        if match := re.fullmatch(r"/api/jobs/(\w+)", address.path):
+            return self.reply(self.server.job_view(self.server.job(match[1])))
         if address.path == "/api/doctor":
             return self.reply(self.server.doctor(query.get("device", "auto"),
-                                                 query.get("models_dir"),
+                                                 query.get("models_dir")
+                                                 or self.server.settings.data.get("models_dir"),
                                                  query.get("probe_pdf") == "1"))
         if address.path == "/api/file":
             return self.send_file(self.server.artifact(query.get("path")),
@@ -239,7 +448,8 @@ class Handler(BaseHTTPRequestHandler):
                 self.close_connection = True  # the file shrank while it was sent
 
 
-def create_server(root, host="127.0.0.1", port=8765, allow_dirs=(), allow_remote=False):
+def create_server(root, host="127.0.0.1", port=8765, allow_dirs=(), allow_remote=False,
+                  program=None):
     if host not in LOOPBACK:
         if not allow_remote:
             raise ValueError(f"{host} is reachable from other machines. "
@@ -257,8 +467,18 @@ def create_server(root, host="127.0.0.1", port=8765, allow_dirs=(), allow_remote
         except OSError:
             if candidate == last:
                 raise
-    server.prepare(Path(root), allow_dirs)
+    server.prepare(Path(root), allow_dirs, program or cli_program())
     return server
+
+
+def stop_on_signals():
+    """Closing the terminal also stops running jobs."""
+    def stop(*_):
+        raise KeyboardInterrupt
+    if threading.current_thread() is not threading.main_thread():
+        return {}
+    numbers = [getattr(signal, n) for n in ("SIGTERM", "SIGHUP", "SIGBREAK") if hasattr(signal, n)]
+    return {number: signal.signal(number, stop) for number in numbers}
 
 
 def serve(host, port, browser, allow_dirs, allow_remote):
@@ -271,8 +491,12 @@ def serve(host, port, browser, allow_dirs, allow_remote):
         print(f"Scoreflow is running. Press Ctrl+C to stop.\n{server.url}", flush=True)
         if browser:
             webbrowser.open(server.url)
+        before = stop_on_signals()
         try:
             server.serve_forever()
         except KeyboardInterrupt:
-            print("Stopped.")
+            print("Stopping. Unfinished jobs are cancelled.")
+        finally:
+            for number, handler in before.items():
+                signal.signal(number, handler)
     return 0
