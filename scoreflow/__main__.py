@@ -4,6 +4,7 @@ import argparse
 import json
 from pathlib import Path
 import subprocess
+import sys
 
 
 def main(argv=None):
@@ -27,7 +28,9 @@ def main(argv=None):
     transcribe.add_argument("--models-dir", type=Path, help="Root of local dettato weights")
     transcribe.add_argument("--device", choices=["cpu", "cuda", "auto"], default="auto")
     transcribe.add_argument("--until", choices=["midi"], default="midi")
-    transcribe.add_argument("--separation", choices=["none"], default="none")
+    transcribe.add_argument("--separation", choices=["none", "stems"], default="none",
+                            help="stems transcribes each file in --stems-dir on its own")
+    transcribe.add_argument("--stems-dir", type=Path, help="Folder of stems that sum to the audio")
     transcribe.add_argument("--start-s", type=float, default=0.)
     transcribe.add_argument("--end-s", type=float)
     benchmark = commands.add_parser("benchmark", help="Compare two performance JSON files")
@@ -49,6 +52,9 @@ def main(argv=None):
     score.add_argument("--title")
     score.add_argument("--output", type=Path,
                        help="Parent of the new score-NNN folder (default: beside the performance)")
+    score.add_argument("--engrave", choices=["none", "pdf"], default="none")
+    score.add_argument("--musescore", type=Path, help="MuseScore executable for --engrave pdf")
+    score.add_argument("--engrave-timeout", type=float, default=120, metavar="SECONDS")
     for command in (doctor, evaluate, benchmark):
         command.add_argument("--output", type=Path, default=Path("outputs"))
     args = parser.parse_args(argv)
@@ -63,8 +69,11 @@ def main(argv=None):
             return 0
         if args.command == "score":
             from .score import score_performance
-            print(score_performance(args))
-            return 0
+            report, problem = score_performance(args)
+            print(report)
+            if problem:
+                print(problem, file=sys.stderr)
+            return 2 if problem else 0
         if args.command == "doctor":
             from .doctor import inspect_environment, probe_pdf
             info = inspect_environment(args.device, args.models_dir)

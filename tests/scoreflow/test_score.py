@@ -303,3 +303,67 @@ def test_spelling_follows_key_and_motion(score, key, pitches, expected):
 def test_tied_note_keeps_its_spelling(score):
     folder = score([note(0, 3, 62), note(3, 5, 63), note(5, 8, 64)], *FIXED)
     assert [s for s in spellings(folder) if s[0] == "D"] == ["D4", "D#4", "D#4"]
+
+
+def review(folder):
+    items = settings(folder)["review"]
+    report = (folder / "report.md").read_text(encoding="utf-8")
+    assert all(item in report for item in items)
+    return " ".join(items)
+
+
+def test_report_offers_other_keys_when_the_estimate_is_close(score):
+    arpeggio = [note(i / 2, (i + 1) / 2, p) for i, p in enumerate([60, 64, 67, 64] * 16)]
+    folder = score(arpeggio, *FIXED[:-2])
+    keys = settings(folder)["rhythm"]["key_candidates"]
+    assert keys[0] == settings(folder)["rhythm"]["key"] and "C major" in keys
+    assert "C major" in review(folder)
+
+
+def test_given_key_is_not_questioned(score):
+    assert "Key" not in review(score(SCALE, *FIXED))
+
+
+def test_review_counts_attacks_moved_far(score):
+    late = dict(SCALE[3], start_s=SCALE[3]["start_s"] + .1)  # 100 ms after the beat
+    folder = score([*SCALE[:3], late, *SCALE[4:]], *FIXED, "--grid", "1")
+    assert "1 attack moved more than 50 ms" in review(folder)
+
+
+def test_review_flags_wide_stretch_for_one_hand(score):
+    chord = [note(0, 4, 60), note(0, 4, 79)]
+    assert "wider than a tenth" in review(score(chord, *FIXED, "--layout", "piano"))
+    assert "wider than a tenth" not in review(score(chord, *FIXED))
+
+
+def test_clear_performance_has_nothing_to_review(score):
+    assert settings(score(SCALE, *FIXED))["review"] == []
+
+
+def test_occasional_sixteenths_survive_an_eighth_grid(score):
+    notes = [*SCALE, *[note(i + 8, i + 9, n["pitch"]) for i, n in enumerate(SCALE)],
+             *[note(i / 2, (i + 1) / 2, 50) for i in range(32)], *sixteenths(16), note(17, 20, 60)]
+    folder = score(notes, *FIXED)
+    assert settings(folder)["rhythm"]["grid_q"] == .5
+    assert settings(folder)["rhythm"]["moved_attacks"] == 0
+    assert [a for a, _ in written(folder)][-5:] == [16, 16.25, 16.5, 16.75, 17]
+    assert "sixteenths in 1 beat" in (folder / "report.md").read_text(encoding="utf-8")
+
+
+def test_sixteenth_pickup_on_an_eighth_grid(score):
+    notes = [note(3.75, 4, 59), *[note(4 + i / 2, 4.5 + i / 2, 60) for i in range(16)]]
+    folder = score(notes, "--qpm", "100", "--phase-s", str(4 * BEAT), "--meter", "4/4")
+    assert set(voice_lengths(measures(folder)[0]).values()) == {6}
+
+
+def test_clipped_quarter_beside_sixteenths_stays_a_quarter(score):
+    notes = [*[note(i, i + 1, 50) for i in range(20)], *sixteenths(20, 72), note(20, 20.86, 60),
+             note(21, 24, 60)]
+    folder = score(notes, *FIXED)
+    assert (20, 21) in written(folder)
+    assert (20.25, 20.5) in written(folder)
+
+
+def test_dotted_eighth_into_sixteenth_is_kept(score):
+    notes = [*[note(i, i + 1, 50) for i in range(20)], note(20, 20.78, 72), note(20.75, 21, 74)]
+    assert written(score(notes, *FIXED))[-2:] == [(20, 20.75), (20.75, 21)]

@@ -9,7 +9,8 @@ for mode, names in [("major", "Cb Gb Db Ab Eb Bb F C G D A E B F# C#"),
     KEYS.update({name + " " + mode: i for i, name in enumerate(names.split(), -7)})
 
 
-def estimate_key(notes):
+def rank_keys(notes):
+    """Every key as (fit, name), best first."""
     chroma = np.zeros(12)
     for n in notes:
         if not n["is_drum"]:
@@ -17,12 +18,12 @@ def estimate_key(notes):
     profiles = {"major": [6.35, 2.23, 3.48, 2.33, 4.38, 4.09, 2.52, 5.19, 2.39, 3.66, 2.29, 2.88],
                 "minor": [6.33, 2.68, 3.52, 5.38, 2.6, 3.53, 2.54, 4.75, 3.98, 2.69, 3.34, 3.17]}
     if np.std(chroma) < 1e-9:
-        return "C major"
+        return [(0., "C major")]
     def score(key):
         mode = key.split()[1]
         tonic = (KEYS[key] * 7 + (9 if mode == "minor" else 0)) % 12
         return np.corrcoef(chroma, np.roll(profiles[mode], tonic))[0, 1] - abs(KEYS[key]) * .002
-    return max(KEYS, key=score)
+    return sorted(((float(score(key)), key) for key in KEYS), reverse=True)
 
 
 def infer_grid(notes, qpm=None, phase=None, meter=None, key=None):
@@ -66,8 +67,18 @@ def infer_grid(notes, qpm=None, phase=None, meter=None, key=None):
         strong = lambda step: weights[np.abs(beats-step*np.round(beats/step)) < .1].sum()
         if meter == "3/4" and strong(1.5) > strong(1) * 1.15:
             meter = "6/8"
-    key = key or estimate_key(notes)
+    ranked = rank_keys(notes)
+    # Keys that fit nearly as well, leaving out enharmonic twins of a better one.
+    close, seen = [], set()
+    for fit, name in ranked:
+        sound = (KEYS[name] % 12, name.split()[1])
+        if fit >= ranked[0][0] - .2 and sound not in seen:
+            seen.add(sound)
+            close.append(name)
+    key = key or ranked[0][1]
     if key not in KEYS:
         raise ValueError("Use a key such as G major or D minor")
     return dict(qpm=bpm, phase_s=phase, meter=meter, key=key, fifths=KEYS[key],
-                tempo_candidates=rivals, accent_contrast=accents)
+                tempo_candidates=rivals, key_candidates=close[:4],
+                tempo_rival=float(strength[choices[1]] / strength[choices[0]]) if len(choices) > 1 else 0.,
+                accent_contrast=accents)

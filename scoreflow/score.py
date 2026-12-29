@@ -1,9 +1,12 @@
 """Write a readable score from a saved performance. No inference is run."""
 
+from collections import defaultdict
 import itertools
 import json
 from pathlib import Path
+import subprocess
 
+from .engrave import export_pdf, find_musescore
 from .export import write_score
 from .notation import quantize
 from .transcribe import digest
@@ -31,10 +34,39 @@ def next_folder(root):
         return folder
 
 
-def report_lines(title, source, rhythm, given):
+def review_items(parts, rhythm, given, piano):
+    """Decisions a musician should check, in plain words."""
+    def plural(count, noun):
+        return f"{count} {noun}{'s' * (count != 1)}"
+    items = []
+    if not given["qpm"] and rhythm["tempo_rival"] > .8:
+        items.append(f"Tempo {rhythm['tempo_candidates'][1]:g} BPM fits almost as well.")
+    if not given["key"] and len(rhythm["key_candidates"]) > 1:
+        items.append(f"Key could also be {' or '.join(rhythm['key_candidates'][1:])}.")
+    accents = rhythm["accent_contrast"]
+    if not given["meter"] and abs(accents["3/4"] - accents["4/4"] - .09) < .03:
+        items.append("Meter is uncertain between 3/4 and 4/4.")
+    if not given["phase_s"]:
+        items.append("Bar lines are assumed to start at the first detected beat. If they fall on "
+                     "the wrong beat, pass --phase-s with the time of a true downbeat.")
+    if rhythm["moved_attacks"]:
+        items.append(f"{plural(rhythm['moved_attacks'], 'attack')} moved more than 50 ms "
+                     "to fit the grid.")
+    if piano:
+        chords = defaultdict(list)
+        for staff, events in parts["Piano"].items():
+            for e in events:
+                chords[staff, e["start"]].append(e["pitch"])
+        wide = sum(max(c) - min(c) > 16 for c in chords.values())
+        if wide:
+            items.append(f"{plural(wide, 'chord')} wider than a tenth for one hand.")
+    return items
+
+
+def report_lines(title, source, rhythm, given, review, pdf):
     grid = {1/3: "1/3", .125: "1/8", .25: "1/4", .5: "1/2", 1.: "1"}[rhythm["grid_q"]]
-    count = rhythm["triplet_beats"]
-    mixed = f", with triplets in {count} beat{'s' * (count != 1)}" if count else ""
+    mixed = "".join(f", with {name}s in {count} beat{'s' * (count != 1)}"
+                    for name in ("sixteenth", "triplet") if (count := rhythm[f"{name}_beats"]))
     choices = [("Tempo", f"{round(rhythm['qpm'], 2):g} BPM", given["qpm"]),
                ("First beat", f"{rhythm['phase_s']:.3f} s", given["phase_s"]),
                ("Meter", rhythm["meter"], given["meter"]),
@@ -42,23 +74,25 @@ def report_lines(title, source, rhythm, given):
                ("Pickup", f"{rhythm['pickup_q']:g} quarters", given["pickup_q"]),
                ("Grid", f"{grid} quarter{mixed}", given["grid"])]
     rivals = ", ".join(f"{bpm:g}" for bpm in rhythm["tempo_candidates"]) or "none"
-    warning = [] if given["phase_s"] else [
-        "Bar lines are assumed to start at the first detected beat. If they fall on the",
-        "wrong beat, pass --phase-s with the time of a true downbeat.", ""]
+    checks = ["## Check by ear", "", *(f"- {item}" for item in review), ""] if review else []
     return [f"# {title}", "", f"Source {source}. {rhythm['bars']} bars.", "",
             "| Setting | Value | Origin |", "|---|---|---|",
             *(f"| {name} | {value} | {'Given' if fixed else 'Estimated'} |"
               for name, value, fixed in choices), "",
             f"Tempo candidates in BPM, strongest first: {rivals}.", "",
-            *warning,
             f"- {rhythm['pitched_inputs']} pitched notes read",
             f"- {rhythm['merged_unisons']} merged with the same pitch and written attack",
-            f"- {rhythm['drums_excluded']} percussion notes left out of the score", "",
-            "Check estimated settings by ear before editing. Written notes link to performed",
-            "note ids in events.csv, whose times follow the constant score tempo."]
+            f"- {rhythm['drums_excluded']} percussion notes left out of the score",
+            *([f"- {pdf}"] if pdf else []), "", *checks,
+            "Written notes link to performed note ids in events.csv, whose times follow the",
+            "constant score tempo."]
 
 
 def score_performance(args):
+    piano = args.layout == "piano"
+    executable = find_musescore(args.musescore) if args.engrave == "pdf" else None
+    if args.engrave == "pdf" and not executable:
+        raise ValueError("MuseScore not found. Pass its path with --musescore")
     notes = load_notes(args.performance)
     fingerprint = digest(args.performance)
     # Quantize first so that a rejected request leaves no folder behind.
@@ -68,12 +102,21 @@ def score_performance(args):
                ("qpm", "phase_s", "meter", "key", "pickup_q", "grid", "layout", "reduce")}
     given = {name: value not in (None, "auto") for name, value in options.items()}
     folder = next_folder(args.output or args.performance.parent)
-    write_score(folder, title, parts, lengths, rhythm, args.layout == "piano")
+    xml = write_score(folder, title, parts, lengths, rhythm, piano)
+    review = review_items(parts, rhythm, given, piano)
+    pdf, problem = None, None
+    if executable:
+        try:
+            pdf = export_pdf(executable, xml, folder / "score.pdf", args.engrave_timeout).name
+        except (OSError, ValueError, subprocess.SubprocessError) as exc:
+            detail = (getattr(exc, "stderr", None) or b"").decode(errors="replace").strip()[-300:]
+            problem = " ".join(f"PDF export failed ({exc}) {detail}".split())
     data = dict(title=title, source=args.performance.name, sha256=fingerprint,
-                options=options, rhythm=rhythm)
+                options=options, rhythm=rhythm, review=review, pdf=pdf)
     (folder / "score.json").write_text(json.dumps(data, indent=2, allow_nan=False),
                                        encoding="utf-8")
     report = folder / "report.md"
-    report.write_text("\n".join(report_lines(title, args.performance.name, rhythm, given)) + "\n",
+    report.write_text("\n".join(report_lines(title, args.performance.name, rhythm, given, review,
+                                             problem or (pdf and f"PDF {pdf}"))) + "\n",
                       encoding="utf-8")
-    return report
+    return report, problem

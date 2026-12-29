@@ -13,6 +13,7 @@ import pretty_midi
 import soundfile as sf
 
 from .doctor import inspect_device
+from .stems import check_stems, find_stems
 
 
 def digest(path):
@@ -134,6 +135,26 @@ def run(audio, folder, infer, engine, metadata):
     return path
 
 
+def cut(source, target, start_s, end_s):
+    rate = sf.info(source).samplerate
+    samples, _ = sf.read(source, start=round(start_s * rate), stop=round(end_s * rate),
+                         dtype="float32")
+    sf.write(target, samples, rate, subtype="FLOAT")
+    return target
+
+
+def each_stem(infer, stems):
+    """Run one engine over every stem and name its tracks after the stem."""
+    def combined(audio):
+        tracks, info = [], {}
+        for stem, path in stems.items():
+            found, info[stem] = infer(path)
+            tracks += [(stem if len(found) == 1 else f"{stem} {name}", program, drum, notes)
+                       for name, program, drum, notes in found]
+        return tracks, info
+    return combined
+
+
 def transcribe_audio(args):
     if not re.fullmatch(r"[A-Za-z0-9_-][A-Za-z0-9_.-]*", args.run) or args.run.endswith("."):
         raise ValueError("Use a simple run name without path separators")
@@ -148,6 +169,21 @@ def transcribe_audio(args):
     stop_frame = round(end * source.samplerate)
     if stop_frame <= start_frame:
         raise ValueError("Selected range is shorter than one sample")
+    stems, separation = {}, None
+    if args.separation == "stems":
+        if args.stems_dir is None:
+            raise ValueError("--separation stems requires --stems-dir")
+        stems = find_stems(args.stems_dir)
+        separation = check_stems(args.audio, stems, args.start_s, end)
+        separation["sha256"] = {name: digest(path) for name, path in stems.items()}
+        # Basic Pitch has no percussion output and hears pitches in drum hits.
+        skipped = [n for n in stems if args.engine == "basic-pitch" and n.lower() == "drums"]
+        separation["skipped"] = skipped
+        stems = {name: path for name, path in stems.items() if name not in skipped}
+        if not stems:
+            raise ValueError("No pitched stems to transcribe")
+    elif args.stems_dir is not None:
+        raise ValueError("--stems-dir requires --separation stems")
     started = time.perf_counter()
     infer, metadata = load_engine(args.engine, args.device, args.models_dir)
     metadata["load_s"] = time.perf_counter() - started
@@ -155,15 +191,21 @@ def transcribe_audio(args):
                 "start_s": start_frame / source.samplerate,
                 "end_s": stop_frame / source.samplerate}
     metadata["original"] = original
+    if separation:
+        metadata["separation"] = separation
     root.mkdir(parents=True, exist_ok=False)
     audio = args.audio
     if start_frame or stop_frame != source.frames:
         audio = root / "excerpt.wav"
-        samples, rate = sf.read(args.audio, start=start_frame, stop=stop_frame, dtype="float32")
-        sf.write(audio, samples, rate, subtype="FLOAT")
+        cut(args.audio, audio, args.start_s, end)
+        if stems:
+            (root / "stems").mkdir()
+            stems = {name: cut(path, root / "stems" / f"{name}.wav", args.start_s, end)
+                     for name, path in stems.items()}
     folder = root / "pass-001"
     try:
-        return run(audio, folder, infer, args.engine, metadata)
+        return run(audio, folder, each_stem(infer, stems) if stems else infer,
+                   args.engine, metadata)
     except RuntimeError as exc:
         if args.device != "auto" or metadata["device"] != "cuda" or folder.exists():
             raise
@@ -172,4 +214,6 @@ def transcribe_audio(args):
     started = time.perf_counter()
     infer, metadata = load_engine(args.engine, "cpu", args.models_dir)
     metadata.update(original=original, fallback_reason=reason, load_s=time.perf_counter() - started)
-    return run(audio, folder, infer, args.engine, metadata)
+    if separation:
+        metadata["separation"] = separation
+    return run(audio, folder, each_stem(infer, stems) if stems else infer, args.engine, metadata)
