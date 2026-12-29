@@ -1,6 +1,8 @@
 """Check that supplied stems belong to a recording before transcribing them."""
 
+import json
 import math
+from pathlib import Path
 
 import numpy as np
 from scipy.signal import correlate, resample_poly
@@ -25,6 +27,39 @@ def find_stems(folder):
     if len({p.stem for p in paths}) != len(paths):
         raise ValueError("Stem names must be unique")
     return {p.stem: p for p in paths}
+
+
+def find_studio_group(folder, group):
+    """Stems of one named separation in Unsloth Studio's gallery. Never picks by recency."""
+    root = folder or Path.home() / ".unsloth" / "studio"
+    gallery = root / "audio" if (root / "audio").is_dir() else root
+    if not gallery.is_dir():
+        raise ValueError(f"No Studio folder at {root}. Pass it with --studio-dir")
+    groups = {}
+    for sidecar in sorted(gallery.glob("*.json")):
+        try:
+            clip = json.loads(sidecar.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        if isinstance(clip, dict) and clip.get("workflow") == "separate" and clip.get("group_id"):
+            groups.setdefault(clip["group_id"], []).append((clip, sidecar.with_suffix(".wav")))
+    if group not in groups:
+        newest = sorted(groups.items(), key=lambda g: str(g[1][0][0].get("created_at")))[-5:]
+        listing = "; ".join(f"{name} ({clips[0][0].get('prompt')})" for name, clips in newest)
+        raise ValueError("Name one separation with --studio-group. "
+                         f"Newest last: {listing or 'none found'}")
+    roles = [clip.get("role") for clip, _ in groups[group]]
+    for role in roles:
+        if roles.count(role) > 1:
+            raise ValueError(f"Studio group {group} has two clips for {role}")
+    stems = {}
+    for role, (_, path) in zip(roles, groups[group]):
+        if role not in ("vocals", "drums", "bass", "other"):
+            raise ValueError(f"Unexpected Studio stem {role!r}")
+        if not path.is_file():
+            raise ValueError(f"Studio audio missing for {role} ({path})")
+        stems[role] = path
+    return dict(sorted(stems.items()))
 
 
 def check_stems(audio, stems, start_s, end_s):

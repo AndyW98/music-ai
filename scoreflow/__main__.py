@@ -24,13 +24,18 @@ def main(argv=None):
     transcribe = commands.add_parser("transcribe", help="Transcribe local audio to performance MIDI")
     transcribe.add_argument("audio", type=Path)
     transcribe.add_argument("--run", required=True, help="New folder name under runs/")
-    transcribe.add_argument("--engine", choices=["basic-pitch", "dettato"], required=True)
-    transcribe.add_argument("--models-dir", type=Path, help="Root of local dettato weights")
+    transcribe.add_argument("--engine", choices=["basic-pitch", "dettato", "rubato"], required=True,
+                            help="rubato is for solo piano")
+    transcribe.add_argument("--models-dir", type=Path, help="Folder of local dettato or Rubato weights")
+    transcribe.add_argument("--worker", type=Path,
+                            help="Python of the separate environment that has Rubato")
     transcribe.add_argument("--device", choices=["cpu", "cuda", "auto"], default="auto")
     transcribe.add_argument("--until", choices=["midi"], default="midi")
-    transcribe.add_argument("--separation", choices=["none", "stems"], default="none",
+    transcribe.add_argument("--separation", choices=["none", "stems", "studio"], default="none",
                             help="stems transcribes each file in --stems-dir on its own")
     transcribe.add_argument("--stems-dir", type=Path, help="Folder of stems that sum to the audio")
+    transcribe.add_argument("--studio-dir", type=Path, help="Unsloth Studio folder")
+    transcribe.add_argument("--studio-group", help="Group id of one Studio separation")
     transcribe.add_argument("--start-s", type=float, default=0.)
     transcribe.add_argument("--end-s", type=float)
     benchmark = commands.add_parser("benchmark", help="Compare two performance JSON files")
@@ -55,7 +60,10 @@ def main(argv=None):
     score.add_argument("--engrave", choices=["none", "pdf"], default="none")
     score.add_argument("--musescore", type=Path, help="MuseScore executable for --engrave pdf")
     score.add_argument("--engrave-timeout", type=float, default=120, metavar="SECONDS")
-    for command in (doctor, evaluate, benchmark):
+    scores = commands.add_parser("compare-scores", help="Compare MusicXML scores with a correct one")
+    scores.add_argument("scores", nargs="+", type=Path)
+    scores.add_argument("--truth", required=True, type=Path)
+    for command in (doctor, evaluate, benchmark, scores):
         command.add_argument("--output", type=Path, default=Path("outputs"))
     args = parser.parse_args(argv)
     try:
@@ -66,6 +74,10 @@ def main(argv=None):
         if args.command == "transcribe":
             from .transcribe import transcribe_audio
             print(transcribe_audio(args))
+            return 0
+        if args.command == "compare-scores":
+            from .scorediff import write_comparison
+            print(write_comparison(args.scores, args.truth, args.output))
             return 0
         if args.command == "score":
             from .score import score_performance

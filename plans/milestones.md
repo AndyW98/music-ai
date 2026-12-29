@@ -2,13 +2,13 @@
 
 The goal is to turn a local recording into a readable, editable score with an auditable link from written notes back to the performance. Keep original recordings, performance MIDI and existing notation projects intact. See the [technical design](local-songscription.md) for the model and licence review and [command guide](../scoreflow/README.md) for runnable examples.
 
-| Milestone | Status at the initial notation checkpoint | Deliverable |
+| Milestone | Status | Deliverable |
 |---|---|---|
 | 1. CPU baseline | Implemented in `116b874` | Offline diagnostics and event scoring |
 | 2. Performance MIDI | Implemented in `2494c66` | Two local engines and paired reports |
-| 3. Readable scores | In progress. `score` command, PDF export and tests added, review of saved performances remains | Measured MusicXML, score MIDI, PDF and event maps |
-| 4. Mixed recordings | In progress. Verified stems and leakage counts added, Studio handoff and evaluation on real recordings remain | Compare full mixes and verified stems |
-| 5. Piano evaluation | Planned | Decide whether a piano specialist earns its maintenance cost |
+| 3. Readable scores | Implemented. Review of the six saved performances remains | Measured MusicXML, score MIDI, PDF and event maps |
+| 4. Mixed recordings | Implemented. Evaluation with real separated stems remains | Compare full mixes and verified stems |
+| 5. Piano evaluation | Implemented. Rubato is the recommended option for solo piano | Decide whether a piano specialist earns its maintenance cost |
 
 ## 1. Establish trustworthy measurements
 
@@ -32,9 +32,26 @@ Six complete recordings produced twelve MIDI files. Each reopened with the expec
 
 Start with supplied stems in a new run. Verify source ID, length, lag and summed-waveform correlation. Add optional Studio HTDemucs handoff using an explicit separation group. Compare direct inference, oracle stems and estimated stems over identical ranges. Count duplicates and cross-track leakage. Keep the direct route unless a class gains at least 0.03 absolute part-aware F1 with no increase in duplicates. Never combine both routes blindly.
 
+First result, with Basic Pitch on four generated three-part mixes and their exact stems. Stems raised onset/pitch F1 from 0.55-0.56 to 0.60-0.62, and F1 with ends from 0.41-0.44 to 0.59-0.61. They also gave 11-12 cross-track duplicates per piece, so the direct route stays the default. Separated stems from a real recording have not been measured.
+
 ## 5. Decide on a piano specialist
 
 Run Rubato separately on the same labeled piano excerpts using a local CPU worker. Review its checkpoint terms first. Compare it against the shared notation pipeline using attacks, ends, staff assignment, bar structure, readability and time to edit. Try Transkun only if performance recovery remains the limiting factor. Keep optional model environments separate from the core CLI.
+
+First result, on eight 11-19 s excerpts from six works by Mozart, Joplin, Chopin, Robert Schumann and Clara Schumann. Each was played by a sampled piano twice, once steadily and once with the tempo drifting by about 9%, both with 8 ms attack jitter. Values are means over the eight excerpts.
+
+| Route | Playing | Attacks F1 | Staff | Bar position | Edits per 100 notes |
+|---|---|---:|---:|---:|---:|
+| Basic Pitch, shared notation | Steady | 0.82 | 76% | 41% | 82 |
+| Rubato notes, shared notation | Steady | 0.96 | 77% | 41% | 55 |
+| Rubato score | Steady | 0.88 | 83% | 79% | 28 |
+| Basic Pitch, shared notation | Drifting | 0.43 | 72% | 23% | 106 |
+| Rubato notes, shared notation | Drifting | 0.49 | 78% | 13% | 91 |
+| Rubato score | Drifting | 0.90 | 97% | 77% | 17 |
+
+Decision. Recommend Rubato's own score for solo piano, as an opt-in engine in its own environment. Keep the shared notation for everything else. Rubato took about 20 s per excerpt for both of its modes on four CPU cores. It failed on both versions of the Dichterliebe accompaniment, with 106 and 86 edits, so its scores still need review. These are published works, which Rubato may have seen in training, and the sound is synthetic. Edits are counted differences, not editing time. This is below the bar for changing a default, given under release checks. Transkun is not needed, because recovering the notes is not the limiting factor.
+
+The drifting results also show the main limit of the shared notation, which assumes one tempo. A tempo map is the most useful follow-up.
 
 ## Release checks
 

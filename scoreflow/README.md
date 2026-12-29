@@ -54,6 +54,30 @@ tracks. Real unisons count too, and an engine with a single track always scores
 comparable when both runs name their parts like the labels. The direct route
 stays the default.
 
+For a separation made by Unsloth Studio, use `--separation studio
+--studio-group ID` in place of `--stems-dir`. Register the recording and run the
+separation as the [skill describes](../.agents/skills/dorico-audio-transcription/references/separation.md).
+Scoreflow never picks the newest group on its own. Leave the id out to list the
+recent ones. Studio's files are only read, and the same checks apply.
+
+### Solo piano with Rubato
+
+[Rubato](https://github.com/nctamer/rubato-transcription) writes a score straight
+from a solo piano recording. Its code and checkpoint are under AGPL-3.0, and its
+authors ask commercial users to contact them. It is not part of this project and
+stays in its own environment:
+
+```powershell
+uv venv D:\Rubato\venv
+uv pip install --python D:\Rubato\venv\Scripts\python.exe soundfile "git+https://github.com/nctamer/rubato-transcription.git@v1.0.1"
+curl.exe -L --fail -o D:\Rubato\rubato.ckpt https://github.com/nctamer/rubato-transcription/releases/download/v1/rubato.ckpt
+python -m scoreflow transcribe piano.wav --run piano-ru --engine rubato --worker D:\Rubato\venv\Scripts\python.exe --models-dir D:\Rubato
+```
+
+The run holds the usual performance JSON and MIDI, plus Rubato's own score in
+`rubato.musicxml` and its raw text. A checkpoint that differs from release v1 is
+refused.
+
 Benchmark checks identical input hashes and writes a new JSON report under
 `outputs/`. Agreement F1 measures shared pitched events. Add `--truth labels.csv`
 for independent accuracy, including note ends when available. Measure drums
@@ -108,6 +132,19 @@ Current limits:
   chromatic notes lean towards the next note in the voice. A wrong key estimate
   gives wrong names, so pass `--key` when you know it.
 - Percussion is counted but left out.
+
+## Compare written scores
+
+```powershell
+python -m scoreflow compare-scores runs/piano-ru/pass-001/rubato.musicxml runs/piano-ru/pass-001/score-001/score.musicxml --truth correct.musicxml
+```
+
+This checks uncompressed MusicXML against a score known to be correct. It
+reports attacks (pitch and position in quarters), note lengths, staff, spelling
+and position in the bar, and estimates the edits needed per 100 notes. The
+estimate is a count of differences, not measured editing time. A score written
+in halved or doubled note values is recognised and marked. A bar added or lost
+midway counts against every later note, so compare short excerpts.
 
 ## Diagnostics and event evaluation
 

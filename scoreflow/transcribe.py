@@ -12,8 +12,9 @@ import time
 import pretty_midi
 import soundfile as sf
 
+from . import rubato
 from .doctor import inspect_device
-from .stems import check_stems, find_stems
+from .stems import check_stems, find_stems, find_studio_group
 
 
 def digest(path):
@@ -116,20 +117,25 @@ def run(audio, folder, infer, engine, metadata):
     if not source.frames:
         raise ValueError("Empty audio")
     fingerprint = digest(audio)
-    if metadata["device"] == "cuda":
+    # Rubato runs in another process, so its GPU use is not visible here.
+    measured = metadata["device"] == "cuda" and engine != "rubato"
+    if measured:
         import torch
         torch.cuda.reset_peak_memory_stats()
     start = time.perf_counter()
     tracks, info = infer(audio)
     elapsed = time.perf_counter() - start
+    files = info.pop("files", {})
     midi, events = performance(tracks)
-    data = dict(engine=engine, source=audio.name, sha256=fingerprint, duration_s=source.duration,
+    data = dict(dict(engine=engine, source=audio.name, sha256=fingerprint, duration_s=source.duration,
                 rate=source.samplerate, inference_s=elapsed, peak_process_bytes=peak_memory(),
-                notes=events, info=info, **metadata)
-    if metadata["device"] == "cuda":
+                notes=events, info=info), **metadata)
+    if measured:
         data["peak_cuda_bytes"] = torch.cuda.max_memory_allocated()
     folder.mkdir(parents=True, exist_ok=False)
     midi.write(str(folder / "performance.mid"))
+    for name, content in files.items():
+        (folder / name).write_bytes(content)
     path = folder / "performance.json"
     path.write_text(json.dumps(data, allow_nan=False, indent=2), encoding="utf-8")
     return path
@@ -170,11 +176,20 @@ def transcribe_audio(args):
     if stop_frame <= start_frame:
         raise ValueError("Selected range is shorter than one sample")
     stems, separation = {}, None
-    if args.separation == "stems":
-        if args.stems_dir is None:
+    if args.engine == "rubato" and args.separation != "none":
+        raise ValueError("rubato reads solo piano. Use --separation none")
+    if args.stems_dir is not None and args.separation != "stems":
+        raise ValueError("--stems-dir requires --separation stems")
+    if args.separation != "none":
+        if args.separation == "studio":
+            stems = find_studio_group(args.studio_dir, args.studio_group)
+        elif args.stems_dir is None:
             raise ValueError("--separation stems requires --stems-dir")
-        stems = find_stems(args.stems_dir)
+        else:
+            stems = find_stems(args.stems_dir)
         separation = check_stems(args.audio, stems, args.start_s, end)
+        if args.separation == "studio":
+            separation["studio_group"] = args.studio_group
         separation["sha256"] = {name: digest(path) for name, path in stems.items()}
         # Basic Pitch has no percussion output and hears pitches in drum hits.
         skipped = [n for n in stems if args.engine == "basic-pitch" and n.lower() == "drums"]
@@ -182,10 +197,11 @@ def transcribe_audio(args):
         stems = {name: path for name, path in stems.items() if name not in skipped}
         if not stems:
             raise ValueError("No pitched stems to transcribe")
-    elif args.stems_dir is not None:
-        raise ValueError("--stems-dir requires --separation stems")
     started = time.perf_counter()
-    infer, metadata = load_engine(args.engine, args.device, args.models_dir)
+    if args.engine == "rubato":
+        infer, metadata = rubato.load(args.worker, args.models_dir, args.device, digest)
+    else:
+        infer, metadata = load_engine(args.engine, args.device, args.models_dir)
     metadata["load_s"] = time.perf_counter() - started
     original = {"name": args.audio.name, "sha256": digest(args.audio),
                 "start_s": start_frame / source.samplerate,

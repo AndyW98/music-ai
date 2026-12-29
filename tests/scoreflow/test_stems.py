@@ -141,3 +141,53 @@ def test_benchmark_counts_leaked_duplicates_and_parts(tmp_path, capsys):
     assert first["part_aware"]["onset_pitch"]["f1"] == .5
     assert second["part_aware"]["onset_pitch"]["f1"] == .8
     assert second["part_f1"] == {"bass": pytest.approx(2 / 3), "vocals": 1}
+
+
+@pytest.fixture
+def studio(mix):
+    """A Studio gallery with one separation of the mix and one of something else."""
+    gallery = Path("studio/audio")
+    gallery.mkdir(parents=True)
+    for group, scale in (("good", 1.), ("other", .3)):
+        for role in ("vocals", "bass", "drums"):
+            samples, rate = sf.read(f"stems/{role}.wav")
+            if group == "other" and role == "bass":
+                samples = samples[::-1]
+            sf.write(gallery / f"{group}-{role}.wav", samples * scale, rate, subtype="FLOAT")
+            (gallery / f"{group}-{role}.json").write_text(json.dumps(
+                {"workflow": "separate", "group_id": group, "role": role, "prompt": f"{group} take",
+                 "created_at": "2026-12-28"}))
+    (gallery / "speech.json").write_text('{"workflow": "speech"}')
+    return gallery
+
+
+def run_studio(*options):
+    return main(["transcribe", "mix.wav", "--run", "take", "--engine", "basic-pitch",
+                 "--separation", "studio", "--studio-dir", "studio", *options])
+
+
+def test_studio_group_is_used(studio, capsys):
+    before = {p.name: p.read_bytes() for p in studio.iterdir()}
+    assert run_studio("--studio-group", "good") == 0
+    data = saved(capsys)
+    assert {n["part"] for n in data["notes"]} == {"bass", "vocals"}
+    assert data["separation"]["studio_group"] == "good"
+    assert {p.name: p.read_bytes() for p in studio.iterdir()} == before
+
+
+@pytest.mark.parametrize("options, message", [
+    ([], "other take"), (["--studio-group", "nope"], "good take"),
+    (["--studio-group", "other"], "do not add up")])
+def test_studio_group_must_be_named_and_match(studio, capsys, options, message):
+    with pytest.raises(SystemExit) as exc:
+        run_studio(*options)
+    assert exc.value.code == 2 and message in capsys.readouterr().err
+    assert not Path("runs").exists()
+
+
+def test_studio_group_with_two_clips_for_one_role(studio, capsys):
+    (studio / "extra.json").write_text(json.dumps(
+        {"workflow": "separate", "group_id": "good", "role": "bass"}))
+    with pytest.raises(SystemExit):
+        run_studio("--studio-group", "good")
+    assert "two clips" in capsys.readouterr().err

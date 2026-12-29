@@ -153,6 +153,24 @@ outputs.
   `outputs/render-*/render.json` with the WAVs and events CSVs and fails with
   `Render failed: …`.
 
+### Scoreflow
+
+`scoreflow/` is a separate package (`python -m scoreflow COMMAND`) that turns a
+recording into performance events and then a readable score. It may import
+`compare.py`; `compare.py` never imports it. Commands and limits are in
+`scoreflow/README.md`, the plan and its release rules in `plans/milestones.md`.
+
+- `transcribe` → `runs/<name>/pass-001/performance.json` (never overwritten).
+  Model imports stay inside the engine loaders. `rubato.py` runs an AGPL model
+  as a subprocess from its own environment: never import, copy or bundle it.
+- `score` → `rhythm.infer_grid` → `notation.quantize` → `export.write_score`.
+  Positions are integer ticks, 24 per quarter. Triplets are the only positions
+  not divisible by 3, and `export` relies on that.
+- `stems.check_stems` must pass before any stem is transcribed.
+- `evaluate` and `benchmark` score performances, `compare-scores` written scores.
+- Tests in `tests/scoreflow/` run offline with stand-ins for models, MuseScore
+  and Rubato. Never add a test that needs weights, a GPU or the network.
+
 ## Conventions and constraints
 
 - **Input audio and Dorico projects are read-only.** Never write to the user's
