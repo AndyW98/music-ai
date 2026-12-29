@@ -3,8 +3,8 @@
 A single-user, local browser interface over the existing commands. The CLI stays
 the single source of truth: the UI builds the same argv a person would type,
 runs it with the repository interpreter, and shows the artifacts it writes.
-No model code is duplicated, no behaviour changes, and every existing test
-stays green.
+No model code is duplicated, existing commands keep their behaviour, and every
+existing test stays green. Two small CLI additions are needed (section 3).
 
 ## 1. Goal and non-goals
 
@@ -31,7 +31,11 @@ Scoreflow only and `compare.py` is not wired in (see section 12).
   normalised by `Path`.
 - **The CLI is the contract.** Every action is a subprocess of the same
   interpreter running `python -m scoreflow <command> ...` with `cwd` set to
-  the repo root. Exit 0 is success, exit 2 is a reported failure. For
+  the repo root, and `PYTHONUTF8=1` and `PYTHONUNBUFFERED=1` set. Exit 0 is
+  success, exit 2 is a reported failure. Two commands exit 2 and still give a
+  result: `score` when only the PDF failed (stdout still names `report.md`, and
+  the MusicXML, MIDI and events exist), and `doctor` when it lists errors in its
+  JSON. Show those results with a warning, not as a failed job. For
   `transcribe`, `score`, `evaluate`, `benchmark` and `compare-scores` the last
   stdout line is the path of the artifact written; `doctor` prints JSON
   instead, which the server parses. stderr text such as
@@ -54,12 +58,20 @@ scoreflow/web/server.py     Handler: routing, session token, path safety, files
 scoreflow/web/jobs.py       JobManager: start, status, log, cancel, queue
 scoreflow/web/runs.py       Discovery: runs, passes, scores, outputs, settings
 scoreflow/web/static/       index.html, app.css, app.js, views/*.js
-scoreflow/__main__.py       adds the `web` subcommand (only change to the CLI)
+scoreflow/__main__.py       adds `web`, `engrave` and `doctor --worker`
 tests/scoreflow/test_web.py
 ```
 
+Besides `web`, the UI needs two CLI additions, each with its own tests:
+
+- `engrave SCORE.musicxml [--musescore PATH] [--output DIR]` makes a PDF from an
+  existing score with `engrave.export_pdf`. `score --engrave pdf` only engraves
+  the score it writes, so Rubato's own `rubato.musicxml` has no PDF route today.
+- `doctor --worker PATH` runs the probe in `rubato.py`. Today `doctor` says
+  nothing about Rubato's separate environment.
+
 `python -m scoreflow web [--host 127.0.0.1] [--port 8765] [--no-browser]
-[--allow-dir PATH]...`. It binds loopback, prints the URL with its token, opens
+[--allow-dir PATH]... [--allow-remote]`. It binds loopback, prints the URL with its token, opens
 the default browser, and serves until Ctrl+C. A busy port picks the next free
 one and prints what it chose.
 
@@ -69,44 +81,55 @@ one and prints what it chose.
 |---|---|---|
 | GET | `/api/state` | repo root, interpreter, engine availability, saved settings, token check |
 | GET | `/api/doctor?device=&models_dir=&probe_pdf=` | runs `doctor` (cached 30 s); shows packages, device, ffmpeg, MuseScore, model hashes, errors |
-| GET | `/api/runs` | every `runs/<name>/pass-*` summary, plus its `score-*` folders |
+| GET | `/api/runs` | every `runs/<name>/`: its `pass-*` summaries and their `score-*` folders. A run without a pass is listed as incomplete |
 | GET | `/api/runs/<name>/<pass>` | full `performance.json` summary, notes (paged), artifacts |
 | GET | `/api/outputs` | recent `outputs/<kind>-*` folders with their report and json |
 | GET | `/api/interview` | the instrument/vocal interview catalogue: each choice, whether it is available, and the engine and `score` args it maps to (section 7.3) |
 | POST | `/api/transcribe` | validates the form, starts a job: `transcribe <audio> --run <name> --engine ...` |
 | POST | `/api/score` | starts a job: `score <performance.json> ...` (optionally `--engrave pdf`) |
+| POST | `/api/engrave` | starts a job: `engrave <score.musicxml>`, for Rubato's own score |
 | POST | `/api/evaluate` `/api/benchmark` `/api/compare-scores` | starts a job for the matching command |
 | POST | `/api/upload` | streams an audio file into `work/uploads/`, returns its path |
 | POST | `/api/convert` | `ffmpeg` to WAV in `work/uploads/` when the upload is not libsndfile-readable |
 | GET | `/api/jobs` `/api/jobs/<id>` | list, or one job: state, exit code, log tail, discovered artifacts |
 | POST | `/api/jobs/<id>/cancel` | kill the process group |
 | GET | `/api/file?path=&download=` | serve an artifact from an allowed root, with Range support for audio |
-| GET/POST | `/api/settings` | `work/web/settings.json`: models dir, MuseScore path, device, output dir, Rubato worker |
+| GET/POST | `/api/settings` | `work/web/settings.json`, global settings only: models dir, MuseScore path, device, output dir, Rubato worker |
 
-Requests carry the session token in an `X-SF-Token` header (set from the URL
-`?token=` on first load into a `SameSite=Strict` cookie). Responses are
-`no-store`. Errors are `{"error": "<text>"}` with status 400 for bad input and
-409 for a run name that already exists.
+Opening the printed `/?token=` link sets an `HttpOnly`, `SameSite=Strict` cookie
+and redirects to `/`, so the token leaves the address bar. `GET` requests are
+accepted on the cookie alone, because `<audio>`, `<iframe>` and download links
+cannot send custom headers. `POST` requests also need the token in an
+`X-SF-Token` header, which the page reads from a `<meta>` tag in the served
+`index.html`. Responses are `no-store` and `nosniff`. Errors are `{"error": "<text>"}` with status 400 for bad input and
+409 for a run name that already exists, with the next free name as a suggestion.
 
 ## 5. Safety
 
 - **Loopback only by default.** `--host` other than 127.0.0.1 prints a warning
   and refuses unless `--allow-remote` is given; no auth beyond the token.
 - **Token.** `secrets.token_urlsafe(24)` per launch, checked on every
-  `/api/*` call. A page opened without it gets a 403 and a "restart the server
+  `/api/*` call by cookie, and by header too for `POST`. A page opened without it gets a 403 and a "restart the server
   and use the printed link" message. This blocks other local pages from
   driving the server (CSRF) and DNS-rebinding is limited by checking the
-  `Host` header is `127.0.0.1:<port>` or `localhost:<port>`.
+  `Host` header is `127.0.0.1:<port>` or `localhost:<port>` (plus the `--host`
+  address when `--allow-remote` is given).
 - **Path safety.** Every `path` is resolved and must be inside an allowed
-  root: the repo root, `--allow-dir` folders, and the folder a file was
-  uploaded to. Anything else is 403. Symlinks are resolved before the check.
+  root: `runs/`, `outputs/`, `work/uploads/` and `--allow-dir` folders. The repo
+  root is not one, so `.git`, `.venv`, source and settings are never served.
+  Anything else is 403. Symlinks are resolved before the check.
 - **No shell.** `subprocess.Popen(argv_list, shell=False)` with an explicit
   `cwd`; nothing user-supplied is interpolated into a command string. Run
   names are checked with the same regex the CLI uses
   (`[A-Za-z0-9_-][A-Za-z0-9_.-]*`, no trailing dot) before a job starts.
 - **Cancel.** On POSIX the child gets its own process group and is killed with
   `SIGTERM` then `SIGKILL`; on Windows `CTRL_BREAK_EVENT` then `TerminateProcess`.
-  A cancelled run leaves a partial folder, which is reported, never deleted.
+  Rubato runs as a grandchild process, so check that it ends too.
+- **Failed and cancelled runs.** `transcribe` creates `runs/<name>/` after the
+  model loads and `pass-001/` only after inference. A run that fails or is
+  cancelled in between leaves a folder with no pass (perhaps with excerpt audio),
+  and the CLI then refuses that name. The UI lists it as incomplete, never
+  deletes it, and offers "Try again" with the next free name.
 - **Uploads** go to `work/uploads/<uuid>/<original name>` (name sanitised),
   size-capped (default 2 GB) and streamed to disk, never held in memory.
 
@@ -124,6 +147,10 @@ Inference is minutes long (dettato on a 164 s mix took ~4 min on CPU, Rubato
 - The page polls `/api/jobs/<id>` every 1 s while a job is running and shows
   elapsed time, the log tail and, on success, buttons for the artifacts
   (listen, view MusicXML, open PDF, download).
+- `transcribe` prints nothing itself until it finishes, and engines print little,
+  so an empty log is normal. The page leads with elapsed time and a coarse stage
+  read from disk: loading the model (no run folder), transcribing (folder, no
+  pass), done.
 - `doctor` is synchronous and cached briefly; it takes a few seconds.
 - Server shutdown does not kill a running job's folder; the next start lists
   the orphaned `runs/<name>/` so nothing is hidden.
@@ -140,7 +167,8 @@ Calls `doctor`. Shows a table of the six required packages (numpy, scipy,
 soundfile, pyloudnorm, mir_eval, pretty_midi) and the four optional ones
 (torch, basic-pitch, onnxruntime, dettato), the chosen device with any CPU
 fallback reason, ffmpeg path, MuseScore path, and the model hashes for
-`--models-dir`. A "Probe PDF" button runs `--probe-pdf`. Errors from
+`--models-dir`. With a Rubato worker set, `doctor --worker` shows whether that
+environment is ready, and `rubato.ckpt` must match the pinned hash. A "Probe PDF" button runs `--probe-pdf`. Errors from
 `info.errors` are listed in red. This screen tells the user what is missing
 before they try to transcribe.
 
@@ -157,6 +185,9 @@ before they try to transcribe.
   rate is below 40 kHz that dettato will skip drums.
 
 ### 7.3 Transcribe — the instrument and vocal interview
+
+The raw engine form at the end of this section is built first (phase 3). The
+interview (phase 4) only fills in the same options.
 
 The first screen after the audio is a short interview modelled on
 Songscription's (observed by clicking through songscription.ai on
@@ -191,20 +222,25 @@ Scoreflow can serve:
 
 - *Solo instrument*: Piano (Rubato engine, recommended for solo piano per
   milestone 5), Vocals, Flute, Violin, Acoustic guitar, Bass guitar,
-  Double bass, Trumpet, Tenor sax, Drums. Each sets the expected part and the
-  engine: Piano → `rubato` (with a "Use dettato instead" fallback); the
-  monophonic solo instruments → `dettato` or `basic-pitch`; Drums → a note
-  that Scoreflow transcribes drums only as a dettato track and leaves them out
-  of the score (see the limits in `scoreflow/README.md`).
+  Double bass, Trumpet, Tenor sax. Each sets the expected part and the
+  engine: Piano → `rubato` (with a "Use dettato instead" fallback) and
+  `--layout piano`; the other solo instruments → `dettato` or `basic-pitch`.
+  Drums is shown disabled: percussion is left out of scores, and a drums-only
+  performance makes `score` fail with "No pitched notes to score".
 - *Several parts*: Multi-Instrument (dettato, the default for a mix),
-  Piano + vocals (dettato with `--layout piano`), Lead sheet and Chord chart
+  Piano + vocals (dettato with `--layout parts`), Lead sheet and Chord chart
   — the last two have no Scoreflow equivalent (no chord symbols, no lyrics),
   so they are shown disabled with "not available yet".
 
+`--layout piano` puts every pitched note into one piano part, so it is only for
+solo piano. With `--layout parts` the voice keeps its own staff, and a
+wide-ranging piano part still gets two staves.
+
 **Step 2 — What does your recording contain?** Only asked after a solo
 choice, as in Songscription: Only one instrument / Multiple instruments /
-I'm not sure. "Multiple instruments" switches the engine to dettato and turns
-on separation (stems) if a stems folder is available; "Only one instrument"
+I'm not sure. "Multiple instruments" switches the engine to dettato on the full
+mix. Separation stays off, because `plans/milestones.md` keeps the direct route as
+the default. Stems remain a choice in the engine form. "Only one instrument"
 keeps the solo engine.
 
 **Step 3 — Is <instrument> one of the instruments in this recording?**
@@ -239,8 +275,8 @@ Off), and the optional Details:
 - A rights-confirmation checkbox is not needed locally; the audio never
   leaves the machine, and the UI says so instead.
 
-Then "Transcribe" starts the job. The answers are stored in the run's
-`work/web/settings.json` and echoed on the Performance and Score screens.
+Then "Transcribe" starts the job. The answers are stored in
+`work/web/runs.json`, keyed by run name, and echoed on the Performance and Score screens.
 While the job runs the screen shows the log tail and elapsed time; cancel is
 available.
 
@@ -261,7 +297,8 @@ found shown against the instrument the user chose.
 |---|---|
 | Focus on one instrument and ignore the rest of the mix | No per-instrument model; dettato labels all parts and transcribes them all |
 | Arrangement / cover at a difficulty level | Not implemented |
-| Piano + vocals, lead sheet, chord chart | `--layout piano` gives piano staves; no chord symbols or lead-sheet mode |
+| Lead sheet, chord chart | No chord symbols or lead-sheet mode |
+| Drum notation | Percussion is left out of scores |
 | Lyrics | None |
 | Guitar tabs and tunings | None |
 | Time signatures beyond 2/4, 3/4, 4/4, 6/8 | `--meter` accepts only those four |
@@ -286,12 +323,23 @@ Reads `performance.json` and shows:
   strip; zoom and scroll; hovering a note shows its id, part, start/end,
   pitch, velocity;
 - a note table (paged) with the same fields as `performance.json` notes;
-- artifact buttons: listen to `performance.mid`, download `performance.json`.
+- artifact buttons: listen, download `performance.mid` and `performance.json`.
+
+Browsers cannot play MIDI files. "Listen" schedules the notes from the JSON on
+simple Web Audio oscillators, with no dependency or sound font. The same player
+serves the score view, from `events.csv`.
+
+For a Rubato run this screen leads with **Rubato's own score**
+(`rubato.musicxml`): download, and "Make PDF" through `engrave`. In the piano
+comparison it needed 17-28 edits per 100 notes, against 44-60 for our notation
+from the same notes. Our `score` step stays available as the alternative.
 
 ### 7.5 Score
 
 Form mirroring `score`, each field marked "estimated" unless the user sets it:
 
+- tempo (auto, steady, follow) and beats, a CSV picked or uploaded, which is the
+  fix for sudden tempo changes and long pauses;
 - qpm, phase-s, meter (2/4, 3/4, 4/4, 6/8), key, pickup-q, grid
   (auto, 1, 1/2, 1/4, 1/8, 1/3), layout (parts, piano), reduce, title, output;
 - engrave: none / pdf, plus a MuseScore path (from settings) when pdf is
@@ -303,7 +351,7 @@ candidates, counts of merged and excluded notes) and the "Check by ear" list as
 callouts. If the rhythm was estimated, it offers to re-run with the user's
 `--qpm`/`--phase-s`/`--key` prefilled — the main loop the report recommends.
 Artifacts: `score.musicxml` (shown as text with a syntax highlight, and a
-"download" button), `score.mid` (playable), `events.csv` (table),
+"download" button), `score.mid` (download; "Listen" plays the notes), `events.csv` (table),
 `score.json` (the options and estimates), `score.pdf` (embedded via
 `<iframe>`/`<embed>` with a download link).
 
@@ -324,6 +372,7 @@ Artifacts: `score.musicxml` (shown as text with a syntax highlight, and a
 
 - Every `runs/<name>/pass-NNN/` with its engine, date, note count, and nested
   `score-NNN` folders with their tempo/meter/key and whether a PDF exists.
+- Runs without a pass, marked incomplete, with "Try again".
 - Every `outputs/<kind>-*/` folder with its report and json.
 - Selecting a run jumps into the Performance/Score/Evaluate views for it.
 - Nothing is editable or deletable from the UI; folders are the source of
@@ -352,7 +401,14 @@ does):
 - start the server on port 0 in a thread; assert `/api/state` requires the
   token and `/api/runs` lists an empty list;
 - path safety: `/api/file` refuses `../`, an absolute path outside the root
-  and a symlink out; accepts an artifact inside a run;
+  a symlink out, `.git/config` and `work/web/settings.json`; accepts an artifact
+  inside a run;
+- token: a file loads with the cookie alone, a `POST` without the header is 403;
+- incomplete runs: a fake engine that fails leaves a run listed as incomplete,
+  and its name returns 409 with a free suggestion;
+- partial success: `score` with a failing fake MuseScore lists the MusicXML and
+  shows the PDF warning;
+- `engrave` and `doctor --worker` with stand-in executables;
 - upload: a small WAV arrives byte-identical; a name with `..` is sanitised;
 - run-name validation rejects `a/b`, `..`, a trailing dot, and an existing
   run name with 409;
@@ -367,8 +423,9 @@ does):
 - interview: every offered key-signature pair maps to a name in `rhythm.KEYS`;
   every offered time signature is one of `score --meter`'s four; unavailable
   choices (Lead sheet, Chord chart, Arrangement, Drums) are returned disabled
-  with a reason; choosing Piano selects the `rubato` engine and choosing
-  Multi-Instrument selects `dettato`; the argv built from the answers is the
+  with a reason; choosing Piano selects the `rubato` engine with
+  `--layout piano`, Multi-Instrument selects `dettato` without separation, and
+  Piano + vocals keeps two parts; the argv built from the answers is the
   one the CLI accepts (run it through `main` with a fake engine);
 - a smoke test that `main(["web", "--no-browser", "--port", "0", ...])` starts
   and stops cleanly.
@@ -381,11 +438,12 @@ the network.
 | Phase | Deliverable | Done when |
 |---|---|---|
 | 1 | `scoreflow/web/` skeleton, token, path safety, static shell, `/api/state`, `/api/doctor`, `/api/runs`, `/api/file` | tests for safety and discovery pass; page shows doctor and an empty run list |
-| 2 | JobManager, `/api/transcribe` + `/api/score` + `/api/evaluate`, upload/convert, log polling | a job started from the page produces a run folder and artifacts; cancel works |
-| 3 | Screens: Setup, Audio, the instrument/vocal interview (7.3) + the raw engine form, Performance, Score (with PDF), Evaluate | the whole demo (3-note reference.wav) runs from the browser to a PDF, and the interview's answers build the right `transcribe`/`score` argv |
-| 4 | Runs/outputs browser, Benchmark and Compare-scores screens, settings | every CLI command reachable from the UI |
-| 5 | Docs page, README section, AGENTS bullet, polish (piano roll zoom, accessibility) | `zensical build --strict` passes, docs describe the UI |
-| 6 | (dropped) `compare.py` tab — the user intends to deprecate `compare.py`; see section 12 | — |
+| 2 | JobManager, `/api/transcribe` + `/api/score` + `/api/evaluate`, `engrave` and `doctor --worker`, upload/convert, polling | a job started from the page produces a run folder and artifacts; cancel works; failed runs and failed PDFs show correctly |
+| 3 | Screens: Setup, Audio, the raw engine form, Performance (with Rubato's score), Score (with PDF), Evaluate | a short generated WAV (`tests/sample_audio.py`, three notes) goes from the browser to a PDF |
+| 4 | The instrument/vocal interview (7.3) on top of the form | its answers build the right `transcribe`/`score` argv |
+| 5 | Runs/outputs browser, Benchmark and Compare-scores screens, settings | every CLI command reachable from the UI |
+| 6 | Docs page, README section, AGENTS bullet, polish (piano roll zoom, accessibility) | `zensical build --strict` passes, docs describe the UI |
+| - | (dropped) `compare.py` tab — the user intends to deprecate `compare.py`; see section 12 | — |
 
 ## 11. Risks and open questions
 
@@ -411,11 +469,11 @@ the network.
   per-instrument model. The UI must show the limit on the screen (7.3, the
   table at the end). Per-part filtering of a dettato run (keep notes whose
   `part` matches the chosen instrument before `score`) is the cheapest first
-  step and is a candidate for phase 3 if the gap matters more than the raw
+  step and is a candidate for phase 4 if the gap matters more than the raw
   form.
 - **Interview state is per run, not per session.** The answers choose the
   engine and the `score` options, so they are saved with the run
-  (`work/web/settings.json` keyed by run name) and re-shown on the
+  (`work/web/runs.json`, keyed by run name) and re-shown on the
   Performance/Score screens; changing an answer after transcription starts
   only changes the `score` step, not the engine that already ran.
 
@@ -451,11 +509,11 @@ same decision:
   `RENDER_GAP_S`, `RENDER_RATE`, `TRACKER_LOW`). The skill's headless loop
   (`render` → `check` → `compare` stem vs part) is the `compare.py` workflow;
   the skill would need a Scoreflow equivalent or would go with it.
-- `tests/test_compare.py` (1,484 lines, 23 classes) tests `compare.py` and
-  goes with it. Three scoreflow tests also call into it and would need the
+- `tests/test_compare.py` (1,484 lines, 22 classes) tests `compare.py` and
+  goes with it. Four other test files also call into it and would need the
   same five symbols moved: `tests/scoreflow/test_baseline.py`
   (`compare.check_main`), `tests/scoreflow/test_score.py`
-  (`compare.musicxml_parts` — a sixth symbol, only used by tests, to move or
+  and `tests/scoreflow/test_tempo.py` (`compare.musicxml_parts` — a sixth symbol, only used by tests, to move or
   replace), `tests/test_transcribe.py` (`compare.musicxml_parts`,
   `compare.render_score`).
 - The docs (`docs/*.md`), `AGENTS.md` and `README.md` describe `compare.py`
