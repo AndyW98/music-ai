@@ -85,7 +85,7 @@ def test_pdf_timeout_keeps_diagnostics(tmp_path, capsys, monkeypatch):
     def timeout(*args, **kwargs):
         raise subprocess.TimeoutExpired("MuseScore", 45)
 
-    monkeypatch.setattr("scoreflow.doctor.subprocess.run", timeout)
+    monkeypatch.setattr("scoreflow.engrave.subprocess.run", timeout)
     assert main(["doctor", "--device", "cpu", "--probe-pdf", "--output", str(tmp_path),
                  "--musescore", __file__]) == 2
     status = json.loads(capsys.readouterr().out)

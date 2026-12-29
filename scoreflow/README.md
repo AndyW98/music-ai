@@ -31,8 +31,28 @@ length 58 ms. Neither engine uses the skill's notation cleanup.
 
 Dettato supports `--device cpu` and `--device cuda`. Auto checks CUDA and
 retries inference on CPU after a CUDA runtime error. A model load failure
-may require an explicit CPU retry. The current scope is `--separation none`
-and `--until midi`. For already separated material supply each stem individually.
+may require an explicit CPU retry. The current scope is `--until midi`.
+
+### Separated stems
+
+```powershell
+python -m scoreflow transcribe take.wav --run take-stems --engine basic-pitch --separation stems --stems-dir runs/take/stems
+python -m scoreflow benchmark runs/take-basic/pass-001/performance.json runs/take-stems/pass-001/performance.json --truth labels.csv
+```
+
+Supply every stem of the recording as WAV, FLAC or OGG, such as the four files
+that the skill's `--fetch-stems` copies. Each file is transcribed on its own and
+its notes take the file name as their part. The stems must match the recording's
+length within 20 ms, have no delay over 1 ms and add up to it with a correlation of at
+least 0.99. Otherwise nothing is transcribed. Correlation cannot detect notes
+leaking between stems. Basic Pitch skips a stem named `drums`, because it hears
+pitches in drum hits.
+
+Benchmark counts `duplicates`, which are notes at one pitch within 50 ms on two
+tracks. Real unisons count too, and an engine with a single track always scores
+0. When every label has a part, it also adds part-aware scores. Those are only
+comparable when both runs name their parts like the labels. The direct route
+stays the default.
 
 Benchmark checks identical input hashes and writes a new JSON report under
 `outputs/`. Agreement F1 measures shared pitched events. Add `--truth labels.csv`
@@ -63,12 +83,21 @@ for the time in seconds of the first downbeat after any pickup, and `--pickup-q`
 pickup length in quarters. `--layout piano` puts notes from middle C up on the
 treble staff. `--reduce` keeps one voice per staff and shortens held notes.
 
+Add `--engrave pdf` for a `score.pdf` made by a local MuseScore. It is found on
+PATH or in its usual install folder. Pass `--musescore PATH` otherwise. The
+export stops after 120 seconds, or `--engrave-timeout`. If it fails, the other
+files stay, the report says why and the exit status is 2.
+
+The report ends with a list to check by ear, such as a close second key or
+tempo, attacks moved more than 50 ms and chords wider than a tenth in one hand.
+The same list is `review` in `score.json`.
+
 Current limits:
 
 - One tempo is used for the whole piece.
 - Bar lines start at the first detected beat unless `--phase-s` is given.
-- The automatic grid picks eighths or sixteenths for the piece, and eighth-note
-  triplets beat by beat for each staff. A beat needs attacks on both inner
+- The automatic grid picks eighths or sixteenths for the piece. It then adds
+  sixteenths and eighth-note triplets beat by beat for each staff. A triplet beat needs attacks on both inner
   triplet positions, or a neighbouring triplet beat. Swing written as long and
   short pairs, and quarter-note triplets, are therefore missed. Loose timing at
   fast tempos also hides triplets. `--grid 1/3` forces triplets everywhere, and
@@ -79,7 +108,6 @@ Current limits:
   chromatic notes lean towards the next note in the voice. A wrong key estimate
   gives wrong names, so pass `--key` when you know it.
 - Percussion is counted but left out.
-- PDF export is not available yet. Open the MusicXML in a notation program.
 
 ## Diagnostics and event evaluation
 

@@ -2,10 +2,10 @@
 
 import hashlib
 from importlib import import_module, metadata
-from pathlib import Path
 import platform
 import shutil
-import subprocess
+
+from .engrave import export_pdf, find_musescore
 
 
 def inspect_device(device):
@@ -55,13 +55,9 @@ def inspect_environment(device, models_dir):
                     with path.open("rb") as stream:
                         models[str(path.relative_to(models_dir))] = hashlib.file_digest(
                             stream, "sha256").hexdigest()
-    muse = shutil.which("MuseScore4") or shutil.which("mscore")
-    standard = Path("C:/Program Files/MuseScore 4/bin/MuseScore4.exe")
-    if not muse and standard.is_file():
-        muse = str(standard)
     return {"python": platform.python_version(), "packages": versions,
             "device": cuda, "models_sha256": models, "ffmpeg": shutil.which("ffmpeg"),
-            "musescore": muse, "errors": errors}
+            "musescore": find_musescore(), "errors": errors}
 
 
 def probe_pdf(executable, output):
@@ -75,9 +71,4 @@ def probe_pdf(executable, output):
 <time><beats>4</beats><beat-type>4</beat-type></time></attributes>
 <note><rest/><duration>4</duration><type>whole</type></note>
 </measure></part></score-part>""", encoding="utf-8")
-    subprocess.run([executable, "-o", str(pdf.resolve()), str(source.resolve())],
-                   check=True, timeout=45, capture_output=True)
-    data = pdf.read_bytes()
-    if not data.startswith(b"%PDF-") or b"%%EOF" not in data[-1024:]:
-        raise ValueError("Incomplete PDF export")
-    return str(pdf)
+    return str(export_pdf(executable, source, pdf, timeout=45))

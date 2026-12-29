@@ -59,6 +59,12 @@ def find_triplets(positions):
     return found
 
 
+def find_sixteenths(positions):
+    """Beats with an attack that clearly sits between eighth notes."""
+    return {math.floor(t / DIV) for t in positions
+            if (t - round(t/6)*6)**2 < .5 * (t - round(t/12)*12)**2}
+
+
 def quantize(notes, args):
     if not notes or not any(not n["is_drum"] for n in notes):
         raise ValueError("No pitched notes to score")
@@ -106,30 +112,50 @@ def quantize(notes, args):
                     for t in plain) >= .9 * len(plain)), 6)
     else:
         step = int(Fraction(args.grid) * DIV)
+    # An eighth grid suits most of the piece. Keep its occasional sixteenths too.
+    sixteenths = defaultdict(set)
+    if args.grid == "auto" and step == 12:
+        attacks = defaultdict(list)
+        for n in pitched:
+            t = ticks(n["start_s"])
+            if not in_triplet(t, place(n)):
+                attacks[place(n)].append(t)
+        sixteenths.update({staff: find_sixteenths(p) for staff, p in attacks.items()})
     if bar % step or pickup % step:
         raise ValueError("Grid must divide the bar and pickup")
     def unit(tick, staff):
-        return 8 if in_triplet(tick, staff) else step
+        if in_triplet(tick, staff):
+            return 8
+        return 6 if math.floor(tick / DIV) in sixteenths[staff] else step
     def snap(seconds, staff):
         tick = ticks(seconds)
         size = unit(tick, staff)
         return round(tick/size)*size
     first = min(snap(n["start_s"], place(n)) for n in pitched)
     if first < 0 and args.pickup_q is None:
-        pickup = min(bar-step, -first)
-        if first % step or everywhere:
+        pickup = min(bar-1, -first)
+        if first % 3 or everywhere:  # a triplet position
             pickup = min(bar-DIV, math.ceil(-first / DIV) * DIV)
     if first < -pickup:
         raise ValueError("An attack precedes the pickup. Check phase and pickup length")
     rhythm.update(grid_q=step/DIV, pickup_q=int(pickup)/DIV, bar_ticks=bar,
-                  triplet_beats=len(set().union(*triplets.values())))
+                  triplet_beats=len(set().union(*triplets.values())),
+                  sixteenth_beats=len(set().union(*sixteenths.values())))
     parts = {}
+    moved = 0
+    starts = {(place(n), snap(n["start_s"], place(n))) for n in pitched}
     unique = {}
     for n in sorted(pitched, key=lambda n: n["start_s"]):
         pitch = round(n["pitch"])
         part, staff = where = place(n)
         start = snap(n["start_s"], where)
-        end = max(start + unit(start, where), snap(n["end_s"], where)) + int(pickup)
+        moved += abs(ticks(n["start_s"]) - start) * period / DIV > .05
+        end, release = snap(n["end_s"], where), ticks(n["end_s"])
+        joined = (where, end) in starts and abs(release - end) <= 1.5
+        if math.floor(end / DIV) in sixteenths[where] and not joined:
+            # Avoid a tiny rest after a note that was merely released early.
+            end = round(release / step) * step
+        end = max(start + unit(start, where), end) + int(pickup)
         start += int(pickup)
         parts.setdefault(part, defaultdict(list))
         key = (part, staff, start, pitch)
@@ -151,6 +177,6 @@ def quantize(notes, args):
     if len(lengths) > 5000:
         raise ValueError("Too many bars. Check time units")
     rhythm.update(bars=len(lengths), pitched_inputs=len(pitched),
-                  merged_unisons=len(pitched)-len(events), reduced=args.reduce,
+                  merged_unisons=len(pitched)-len(events), reduced=args.reduce, moved_attacks=int(moved),
                   drums_excluded=len(notes)-len(pitched))
     return parts, lengths, rhythm
