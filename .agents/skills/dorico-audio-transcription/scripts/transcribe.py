@@ -57,7 +57,7 @@ REPO = os.path.abspath(os.path.join(HERE, "..", "..", "..", ".."))
 sys.path.insert(0, REPO)
 import compare as cmp  # noqa: E402
 
-SECTIONS = ("source", "stems", "analysis", "notes", "draft", "render", "compare", "next")
+SECTIONS = ("source", "stems", "analysis", "notes", "draft", "render", "compare", "dorico", "next")
 ROLES = ("vocals", "drums", "bass", "other")
 STATE_NAME = "run.json"
 
@@ -477,7 +477,42 @@ def find_basic_pitch_pkgs(explicit: str | None) -> str | None:
 
 
 def stage_notes(run: str, args, state: dict) -> None:
-    """Basic Pitch note candidates on the stems (needs basic-pitch)."""
+    """Note candidates on the stems: Basic Pitch, or the tracker (--notes-source)."""
+    stems = os.path.join(run, "stems")
+    sources = [os.path.join(stems, role + ".wav") for role in ROLES
+               if os.path.exists(os.path.join(stems, role + ".wav"))]
+    if not sources:
+        sources = [os.path.join(run, "reference.wav")]
+    if getattr(args, "notes_source", "basic-pitch") == "tracker":
+        # A monophonic line (a solo vocal) can be read straight from the YIN
+        # tracker the ceiling is measured with. It gives one note per heard
+        # note, without Basic Pitch's fragmentation: on one vocal stem Basic
+        # Pitch's 198 notes scored F1 0.52 against the tracker while the
+        # tracker's own notes quantised to 0.90. A stem the tracker cannot
+        # hear (no stable notes) is skipped.
+        cache = cmp.Path(os.path.join(REPO, "work", "cache"))
+        out = {}
+        for path in sources:
+            role = os.path.splitext(os.path.basename(path))[0]
+            try:
+                data, _ = cmp.analyze(cmp.Path(path), 0., None, cache)
+            except ValueError as error:
+                print("  %-7s skipped: %s" % (role, error))
+                continue
+            rows = [{"start_s": float(n["start"]), "end_s": float(n["end"]),
+                     "pitch": float(n["pitch"]), "amplitude": float(n["confidence"]),
+                     "start_reason": n.get("start_reason", "")}
+                    for n in data["notes"]]
+            out[role] = sorted(rows, key=lambda r: r["start_s"])
+            print("  %-7s %4d notes (tracker)" % (role, len(rows)))
+        json.dump(out, open(os.path.join(run, "notes.json"), "w", encoding="utf-8"))
+        state["notes"] = {role: {"count": len(rows),
+                                 "range": [min(r["pitch"] for r in rows),
+                                           max(r["pitch"] for r in rows)] if rows else None,
+                                 "median_pitch": round(float(np.median([r["pitch"] for r in rows])), 1)
+                                 if rows else None} for role, rows in out.items()}
+        state["notes_file"] = "notes.json"
+        return
     pkgs = find_basic_pitch_pkgs(args.basic_pitch_pkgs)
     if pkgs and pkgs not in sys.path:
         sys.path.insert(0, pkgs)
@@ -487,21 +522,18 @@ def stage_notes(run: str, args, state: dict) -> None:
     except Exception as error:  # noqa: BLE001
         print("notes skipped: basic-pitch not available (%s)" % error)
         return
-    stems = os.path.join(run, "stems")
-    sources = [os.path.join(stems, role + ".wav") for role in ROLES
-               if os.path.exists(os.path.join(stems, role + ".wav"))]
-    if not sources:
-        sources = [os.path.join(run, "reference.wav")]
     model = Model(ICASSP_2022_MODEL_PATH)
     out = {}
     for path in sources:
         role = os.path.splitext(os.path.basename(path))[0]
-        _, _, notes = predict(path, model, onset_threshold=.5, frame_threshold=.3,
-                              minimum_note_length=58)
+        _, _, notes = predict(path, model, onset_threshold=args.bp_onset,
+                              frame_threshold=args.bp_frame,
+                              minimum_note_length=args.bp_min_length)
         rows = [{"start_s": float(a), "end_s": float(b), "pitch": float(c), "amplitude": float(d)}
                 for a, b, c, d, _ in notes]
+        rows, dropped = drop_silent_notes(rows, path)
         out[role] = sorted(rows, key=lambda r: r["start_s"])
-        print("  %-7s %4d notes" % (role, len(rows)))
+        print("  %-7s %4d notes (%d dropped in silence)" % (role, len(rows), dropped))
     json.dump(out, open(os.path.join(run, "notes.json"), "w", encoding="utf-8"))
     state["notes"] = {role: {"count": len(rows),
                              "range": [min(r["pitch"] for r in rows), max(r["pitch"] for r in rows)]
@@ -511,26 +543,93 @@ def stage_notes(run: str, args, state: dict) -> None:
     state["notes_file"] = "notes.json"
 
 
+def drop_silent_notes(rows: list, path: str, below_db: float = 35.0) -> tuple:
+    """Drop Basic Pitch notes that sit in near-silence of their own stem.
+
+    Basic Pitch hallucinates notes in silent stretches (a vocal stem that is
+    digital silence for the first 9 s still returned 14 notes at -80 dBFS).
+    They are not transcription errors to fix by hand, and worse, a hallucinated
+    note at the top of the part can become the first alignment anchor and
+    latch a spurious constant offset on every later row. A note is kept when
+    its span is within ``below_db`` of the stem's active level (95th percentile
+    of 50 ms frame RMS).
+    """
+    import soundfile as sf
+
+    data, rate = sf.read(path)
+    mono = data.mean(axis=1) if data.ndim > 1 else data
+    frame = max(1, int(rate * .05))
+    usable = len(mono) // frame
+    if not usable:
+        return rows, 0
+    frames = mono[:usable * frame].reshape(usable, frame)
+    levels = 20 * np.log10(np.sqrt(np.mean(frames ** 2, axis=1)) + 1e-12)
+    active = float(np.percentile(levels, 95))
+    gate = active - below_db
+    kept, dropped = [], 0
+    for row in rows:
+        a = max(0, int(row["start_s"] * rate))
+        b = max(a + 1, min(len(mono), int(row["end_s"] * rate)))
+        span = mono[a:b]
+        level = 20 * np.log10(np.sqrt(np.mean(span ** 2)) + 1e-12) if len(span) else -200.
+        if level < gate:
+            dropped += 1
+        else:
+            kept.append(row)
+    return kept, dropped
+
+
 # --------------------------------------------------------------------------- draft
 
 
-VALS = [(32, "whole", 0), (24, "half", 1), (16, "half", 0), (12, "quarter", 1),
-        (8, "quarter", 0), (6, "eighth", 1), (4, "eighth", 0), (3, "16th", 1),
-        (2, "16th", 0), (1, "32nd", 0)]
+# (quarter-note beats, type name, dots). Durations are in beats so the table
+# works for any divisions: slots = beats * divisions. It was once a fixed
+# slot table for divisions = 8 (a 32nd per slot); with --grid 0.25 (divisions 4)
+# every <type> then came out one step too small, and Dorico, which trusts
+# <type>, made each 4/4 bar two beats long and inserted implicit X measures.
+VALS = [(4., "whole", 0), (3., "half", 1), (2., "half", 0), (1.5, "quarter", 1),
+        (1., "quarter", 0), (.75, "eighth", 1), (.5, "eighth", 0),
+        (.375, "16th", 1), (.25, "16th", 0), (.125, "32nd", 0)]
 STEP = ["C", "C", "D", "D", "E", "F", "F", "G", "G", "A", "A", "B"]
 ALT = [0, 1, 0, 1, 0, 0, 1, 0, 1, 0, 1, 0]
 KEY_FIFTHS = {"C": 0, "G": 1, "D": 2, "A": 3, "E": 4, "B": 5, "F#": 6,
               "F": -1, "Bb": -2, "Eb": -3, "Ab": -4, "Db": -5, "Gb": -6}
+# A minor key shares the key signature of its relative major (a minor third up).
+MINOR_TO_MAJOR = {"A": "C", "E": "G", "B": "D", "F#": "A", "C#": "E", "G#": "B",
+                  "D#": "F#", "A#": "C", "D": "F", "G": "Bb", "C": "Eb", "F": "Ab",
+                  "Bb": "Db", "Eb": "Gb"}
 
 
-def split_dur(slots: int) -> list:
+def key_fifths(key: str) -> int:
+    """Key signature for a key name such as 'G minor' or 'C major'."""
+    parts = key.split()
+    tonic = parts[0]
+    minor = len(parts) > 1 and parts[1].lower().startswith("min") or tonic.endswith("m") and len(tonic) > 1
+    if minor:
+        tonic = MINOR_TO_MAJOR.get(tonic.rstrip("m"), tonic.rstrip("m"))
+    return KEY_FIFTHS.get(tonic, 0)
+
+
+def split_dur(slots: int, divisions: int = 8) -> list:
+    """Split a slot count into note values, as (slots, type name, dots).
+
+    A value only counts when it is a whole number of slots at this divisions;
+    a grid that divides the beat into thirds leaves remainders no note value
+    matches, and those are emitted without a <type> (MusicXML allows a
+    duration with no type) so the bar still sums to the bar length.
+    """
     out = []
     while slots > 0:
-        for value, name, dots in VALS:
-            if value <= slots:
-                out.append((value, name, dots))
-                slots -= value
-                break
+        for beats, name, dots in VALS:
+            value = beats * divisions
+            if value != int(value) or value < 1 or value > slots:
+                continue
+            out.append((int(value), name, dots))
+            slots -= int(value)
+            break
+        else:
+            out.append((slots, "", 0))
+            slots = 0
     return out
 
 
@@ -539,6 +638,135 @@ def pitch_xml(midi: int) -> str:
     alter = ALT[pc]
     return ("<step>%s</step>" % STEP[pc]) + ("<alter>%d</alter>" % alter if alter else "") + \
         ("<octave>%d</octave>" % octave)
+
+
+def fix_subharmonic_octaves(notes, path, ratio=1.5, below=60.0):
+    """Lift notes the tracker heard an octave low (subharmonic error).
+
+    On a held vocal note the tracker sometimes locks to the subharmonic and
+    flip-flops between the two octaves every 100 ms: 67.1 -> 54.7 -> 67.3 ->
+    54.8 -> 67.2 on one sustained G4. A low note (below ``below``) whose 2f
+    has more than ``ratio`` times the energy of its f is lifted an octave.
+    Only notes with almost no energy at f are touched, so a genuinely low
+    note with a strong second harmonic is left alone.
+    """
+    import soundfile as sf
+
+    data, rate = sf.read(path)
+    mono = data.mean(axis=1) if data.ndim > 1 else data
+
+    def amplitude(freq, start, end):
+        segment = mono[max(0, int(start * rate)):max(0, int(end * rate))]
+        if len(segment) < 512:
+            return 0.
+        spectrum = np.abs(np.fft.rfft(segment * np.hanning(len(segment))))
+        freqs = np.fft.rfftfreq(len(segment), 1 / rate)
+        band = (freqs > freq * .95) & (freqs < freq * 1.05)
+        return float(spectrum[band].max()) if band.any() else 0.
+
+    out, lifted = [], 0
+    for note in notes:
+        copy = dict(note)
+        pitch = copy["pitch"]
+        if pitch < below:
+            f0 = 440. * 2 ** ((pitch - 69) / 12)
+            first = amplitude(f0, copy["start_s"], copy["end_s"])
+            second = amplitude(2 * f0, copy["start_s"], copy["end_s"])
+            if second > first * ratio:
+                copy["pitch"] = pitch + 12
+                lifted += 1
+        out.append(copy)
+    return out, lifted
+
+
+def merge_vibrato(notes, pitch_tolerance=0.75, gap=0.03):
+    """Join the vibrato splits the tracker makes inside one held note.
+
+    The tracker starts a new note on any pitch change over 65 cents, so a held
+    note with vibrato becomes a chain of short notes: one sustained F4
+    (16.63-18.15 s) arrived as 8 pieces, written as a string of 16ths. A note
+    is folded into the previous one when it started on a small pitch change
+    (under 100 cents, not a new pitch), is within ``pitch_tolerance``
+    semitones of the held pitch, and follows within ``gap`` seconds. Notes
+    that start on a fresh attack (``first pitched frame`` or a reattack) are
+    never merged.
+    """
+    import re
+
+    def cents(reason):
+        match = re.search(r"pitch change of ([+-]?\d+) cents", reason or "")
+        return abs(int(match.group(1))) if match else None
+
+    def octave_wobble(change):
+        # a flip to the octave and back (about 1200 cents) on the same held note
+        return change is not None and 1100 <= change <= 1300
+
+    out = []
+    for note in notes:
+        change = cents(note.get("start_reason"))
+        wobble = octave_wobble(change)
+        if out and change is not None and (change < 100 or wobble):
+            tolerance = 12.0 if wobble else pitch_tolerance
+            if (abs(out[-1]["pitch"] - note["pitch"]) <= tolerance
+                    and note["start_s"] - out[-1]["end_s"] <= gap):
+                out[-1]["end_s"] = max(out[-1]["end_s"], note["end_s"])
+                continue
+        out.append(dict(note))
+    return out
+
+
+def merge_fragments(notes, gap=0.08, pitch_tolerance=0.6):
+    """Join adjacent same-pitch fragments of one held note.
+
+    Basic Pitch splits a sustained vocal note into several short notes: one
+    held E4 (23.31-24.74 s) arrived as 8 pieces 0.08-0.18 s long. Those pieces
+    are not separate notes in the performance, and as written notes they are
+    unreadable (a chain of 32nds where the singer holds a quarter). Two notes
+    merge when their pitches are within ``pitch_tolerance`` semitones and the
+    later one starts no more than ``gap`` seconds after the earlier one ends.
+    """
+    merged = []
+    for note in sorted(notes, key=lambda n: (n["start_s"], n["pitch"])):
+        if merged:
+            last = merged[-1]
+            if (abs(last["pitch"] - note["pitch"]) <= pitch_tolerance
+                    and note["start_s"] - last["end_s"] <= gap):
+                last["end_s"] = max(last["end_s"], note["end_s"])
+                last["amplitude"] = max(last.get("amplitude", 0.), note.get("amplitude", 0.))
+                continue
+        merged.append(dict(note))
+    return merged
+
+
+def refine_phase(notes_list, bpm, grid, phase, tolerance=0.05):
+    """Pick the grid phase (within one slot) that puts the most onsets on a slot.
+
+    The analysis phase marks a beat in the envelope, which is not necessarily
+    where the notes start: on one recording the analysis gave 0.095 s while the
+    notes sat best at 0.060 s, and 44 % of the notes missed the 50 ms tolerance
+    because of it. Every onset votes for its distance to the nearest slot; the
+    phase with the most onsets inside ``tolerance`` wins (ties: the smallest
+    phase). Returns the original phase when no notes are given.
+
+    When the slot is shorter than ``tolerance`` (a 0.0625-beat grid at 69 BPM
+    is 54 ms) every phase scores the same and the vote says nothing, so the
+    onsets are clustered instead: the phase is the median onset modulo the
+    slot, which is the slot alignment nearest the middle of the note starts.
+    """
+    starts = [n["start_s"] for notes in notes_list for n in notes]
+    if not starts:
+        return phase
+    slot = 60. / bpm * grid
+    starts = np.asarray(starts)
+    if slot <= tolerance:
+        return float(np.median(starts) % slot)
+    best = (-1, phase)
+    for candidate in np.arange(0., slot, slot / 200.):
+        error = np.abs(((starts - candidate + slot / 2) % slot) - slot / 2)
+        score = float(np.mean(error <= tolerance))
+        if score > best[0] + 1e-9 or (abs(score - best[0]) <= 1e-9 and candidate < best[1]):
+            best = (score, float(candidate))
+    return best[1]
 
 
 def quantise(notes, bpm, phase, grid, first_slot=0):
@@ -567,7 +795,7 @@ def quantise(notes, bpm, phase, grid, first_slot=0):
     return out
 
 
-def bar_events(notes, bar, bar_slots):
+def bar_events(notes, bar, bar_slots, divisions=8):
     lo, hi = bar * bar_slots, (bar + 1) * bar_slots
     cursor, events = lo, []
     for start, end, pitch in notes:
@@ -575,35 +803,38 @@ def bar_events(notes, bar, bar_slots):
             continue
         s, e = max(start, lo), min(end, hi)
         if s > cursor:
-            events += [("rest", v, n, d, None, False, False) for v, n, d in split_dur(s - cursor)]
+            events += [("rest", v, n, d, None, False, False)
+                       for v, n, d in split_dur(s - cursor, divisions)]
             cursor = s
         if e <= cursor:
             continue
-        chunks = split_dur(e - cursor)
+        chunks = split_dur(e - cursor, divisions)
         for i, (value, name, dots) in enumerate(chunks):
             tie_stop = i > 0 or start < lo
             tie_start = i < len(chunks) - 1 or end > hi
             events.append(("note", value, name, dots, pitch, tie_start, tie_stop))
             cursor += value
     if cursor < hi:
-        events += [("rest", v, n, d, None, False, False) for v, n, d in split_dur(hi - cursor)]
+        events += [("rest", v, n, d, None, False, False)
+                   for v, n, d in split_dur(hi - cursor, divisions)]
     return events
 
 
 def events_xml(events, voice=1):
     out = []
     for kind, value, name, dots, pitch, tie_start, tie_stop in events:
+        type_xml = "<type>%s</type>%s" % (name, "<dot/>" * dots) if name else ""
         if kind == "rest":
-            out.append("<note><rest/><duration>%d</duration><voice>%d</voice><type>%s</type>%s"
-                       "</note>" % (value, voice, name, "<dot/>" * dots))
+            out.append("<note><rest/><duration>%d</duration><voice>%d</voice>%s"
+                       "</note>" % (value, voice, type_xml))
         else:
             ties = ('<tie type="stop"/>' if tie_stop else "") + \
                 ('<tie type="start"/>' if tie_start else "")
             tied = ('<tied type="stop"/>' if tie_stop else "") + \
                 ('<tied type="start"/>' if tie_start else "")
             out.append("<note><pitch>%s</pitch><duration>%d</duration>%s<voice>%d</voice>"
-                       "<type>%s</type>%s%s</note>"
-                       % (pitch_xml(pitch), value, ties, voice, name, "<dot/>" * dots,
+                       "%s%s</note>"
+                       % (pitch_xml(pitch), value, ties, voice, type_xml,
                           ("<notations>%s</notations>" % tied) if tied else ""))
     return out
 
@@ -634,7 +865,7 @@ def build_musicxml(parts, bars, bpm, beats, beat_type, fifths, divisions):
                              '<beat-unit>quarter</beat-unit><per-minute>%s</per-minute>'
                              '</metronome></direction-type><sound tempo="%s"/></direction>'
                              % (bpm, bpm))
-            lines += events_xml(bar_events(notes, bar, bar_slots))
+            lines += events_xml(bar_events(notes, bar, bar_slots, divisions))
             if bar == bars - 1:
                 lines.append('<barline location="right"><bar-style>light-heavy</bar-style>'
                              '</barline>')
@@ -661,7 +892,7 @@ def stage_draft(run: str, args, state: dict) -> None:
     if args.meter:
         beats, beat_type = (int(x) for x in args.meter.split("/"))
     key = args.key or (analysis.get("key_candidates") or [{"key": "C major"}])[0]["key"]
-    fifths = KEY_FIFTHS.get(key.split()[0].replace("m", ""), 0)
+    fifths = key_fifths(key)
     grid = args.grid  # beats per slot
     divisions = int(round(1 / grid))
     notes = json.load(open(notes_path, encoding="utf-8"))
@@ -679,9 +910,29 @@ def stage_draft(run: str, args, state: dict) -> None:
     # part name, clef, clef line, MIDI program, stem
     layout = {"vocals": ("Soprano", "G", 2, 53), "bass": ("Violoncello", "F", 4, 43),
               "other": ("Piano", "G", 2, 0), "drums": ("Percussion", "G", 2, 0)}
+    # Basic Pitch fragments a held note into short pieces; the tracker's own
+    # notes are already one per heard note, and merging those would drop real
+    # repeated notes (78 of 309 on one vocal stem).
+    if getattr(args, "notes_source", "basic-pitch") == "basic-pitch":
+        chosen_notes = {stem: merge_fragments(notes[stem]) for stem in chosen}
+    else:
+        chosen_notes = {stem: list(notes[stem]) for stem in chosen}
+        if getattr(args, "fix_octaves", False):
+            for stem in list(chosen_notes):
+                path = os.path.join(run, "stems", stem + ".wav")
+                if os.path.exists(path):
+                    chosen_notes[stem], lifted = fix_subharmonic_octaves(chosen_notes[stem], path)
+                    if lifted:
+                        print("  %-7s %d subharmonic notes lifted an octave" % (stem, lifted))
+    if getattr(args, "vibrato_merge", False):
+        chosen_notes = {stem: merge_vibrato(rows) for stem, rows in chosen_notes.items()}
+    if args.phase is None:
+        # The analysis phase marks a beat in the envelope, not where the notes
+        # start; snap the grid to the notes themselves.
+        phase = refine_phase(list(chosen_notes.values()), bpm, grid, phase)
     parts, last = [], 1
     for stem in chosen:
-        selected = quantise(notes[stem], bpm, phase, grid)
+        selected = quantise(chosen_notes[stem], bpm, phase, grid)
         last = max(last, max((e for _, e, _ in selected), default=1))
         name, sign, line, program = layout.get(stem, (stem.title(), "G", 2, 0))
         parts.append((name, sign, line, program, selected, stem))
@@ -741,7 +992,13 @@ def stage_compare(run: str, args, state: dict) -> None:
     for name, part in rendered["parts"].items():
         wav = os.path.join(run, rendered["folder"], part["wav"])
         events_path = os.path.join(run, rendered["folder"], part["events"])
-        data, _ = cmp.analyze(cmp.Path(wav), 0., None, cache)
+        try:
+            data, _ = cmp.analyze(cmp.Path(wav), 0., None, cache)
+        except ValueError as exc:
+            ceiling[name] = {"written": 0, "detected": 0, "matched": 0, "f1": 0.0,
+                             "merged": 0, "missed": 0, "extra": 0, "split": 0,
+                             "boundary": 0, "median_onset_ms": 0.0, "error": str(exc)}
+            continue
         notes = [cmp.Note(**item) for item in data["notes"]]
         events = cmp.read_event_map(cmp.Path(events_path))
         check = cmp.check_detector(notes, events, cmp.match_written(notes, events))
@@ -766,7 +1023,19 @@ def stage_compare(run: str, args, state: dict) -> None:
         pitches = np.array([e["pitch"] for e in events]) if events else np.array([])
         below = int(np.sum(pitches < cmp.TRACKER_LOW)) if len(pitches) else 0
         out_of_range = (below / len(pitches)) if len(pitches) else 0.
-        reference, _ = cmp.analyze(cmp.Path(stem_path), 0., None, cache)
+        try:
+            reference, _ = cmp.analyze(cmp.Path(stem_path), 0., None, cache)
+        except ValueError as exc:
+            # A stem the tracker cannot hear (mostly below its 120 Hz floor, or
+            # unpitched) has no reference notes to compare against. Record the
+            # reason rather than aborting the whole run.
+            accuracy[name] = {"stem": stem, "f1": None, "precision": None,
+                              "recall": None, "f1_with_ends": None,
+                              "tuning_cents": None,
+                              "below_tracker_pct": round(100 * out_of_range, 0),
+                              "measurable": False, "error": str(exc),
+                              "causes": {}, "f1_variants": {}}
+            continue
         result = cmp.compare(reference, data, events)
         accuracy[name] = {"stem": stem,
                           "f1": round(result["note_match"]["onset_pitch"]["f1"], 3),
@@ -883,12 +1152,19 @@ def blocks_for(state: dict, args, included) -> list:
                                  "Boundary"], rows))
         if compared.get("accuracy"):
             blocks.append(("h2", "Accuracy against stems"))
-            rows = [[name, v["stem"], "%.2f" % v["f1"], "%.2f" % v["precision"],
-                     "%.2f" % v["recall"], "%.2f" % v["f1_with_ends"],
-                     "%+.1f" % v["tuning_cents"]] for name, v in compared["accuracy"].items()]
+            def _fmt(v, spec, suffix=""):
+                return (spec % v + suffix) if v is not None else "n/a"
+            rows = [[name, v["stem"], _fmt(v.get("f1"), "%.2f"),
+                     _fmt(v.get("precision"), "%.2f"), _fmt(v.get("recall"), "%.2f"),
+                     _fmt(v.get("f1_with_ends"), "%.2f"),
+                     _fmt(v.get("tuning_cents"), "%+.1f")]
+                    for name, v in compared["accuracy"].items()]
             blocks.append(("table", ["Part", "Stem", "F1", "Precision", "Recall",
                                      "F1 with ends", "Tuning cents"], rows))
             for name, v in compared["accuracy"].items():
+                if v.get("error"):
+                    blocks.append(("para", "**%s not measurable:** %s" % (name, v["error"])))
+                    continue
                 blocks.append(("para", "%s causes: %s. F1 variants: %s." % (
                     name, v["causes"], v["f1_variants"])))
                 if not v.get("measurable", True):
@@ -897,6 +1173,31 @@ def blocks_for(state: dict, args, included) -> list:
                                            "so the tracker cannot hear them. Transpose the part up "
                                            "an octave for measurement, or judge it by ear." % (
                                                name, v["below_tracker_pct"], cmp.TRACKER_LOW)))
+    dorico = state.get("dorico")
+    if "dorico" in included and dorico:
+        blocks.append(("h2", "Dorico"))
+        blocks.append(("para", "Project `%s`, Project Info **%s**, flow `%s`, player %s." % (
+            dorico.get("project", ""), dorico.get("version", ""), dorico.get("flow", ""),
+            dorico.get("player", ""))))
+        blocks.append(("para", "Exported MusicXML: `%s` — %d measures, %d implicit (X) measures." % (
+            dorico.get("export", ""), dorico.get("export_measures", 0),
+            dorico.get("export_implicit_measures", 0))))
+        check = dorico.get("check") or {}
+        if check:
+            blocks.append(("table", ["Written", "Detected", "Matched", "F1", "Merged",
+                                     "Boundary"],
+                           [[str(check.get("written", "")), str(check.get("detected", "")),
+                             str(check.get("matched", "")), "%.2f" % check.get("f1", 0),
+                             str(check.get("merged", "")), str(check.get("boundary", ""))]]))
+            blocks.append(("para", "`compare.py check` on the exported score re-rendered at its "
+                                   "own tempo (attack ±100 ms, pitch ±50 cents)."))
+        accuracy = dorico.get("accuracy_vs_vocals") or {}
+        if accuracy:
+            blocks.append(("para", "Dorico export against the vocals stem: F1 **%.2f** "
+                                   "(with ends %.2f), offset %.2f s. Report: `%s`." % (
+                                       accuracy.get("f1", 0), accuracy.get("f1_with_ends", 0),
+                                       accuracy.get("offset_s", 0),
+                                       accuracy.get("comparison", ""))))
     if "next" in included:
         blocks.append(("h2", "Next steps"))
         steps = []
@@ -912,11 +1213,16 @@ def blocks_for(state: dict, args, included) -> list:
         if not state.get("compare"):
             steps.append("re-run so the render and compare stages fill in the ceiling and accuracy")
         if state.get("compare") and state.get("draft"):
-            steps.append("edit the MusicXML generator in transcribe.py, then re-run with "
-                         "`--skip notes --force` and repeat until the ceiling is ~1.0 and the "
-                         "stem F1 stops improving")
-            steps.append("then import the MusicXML into Dorico, verify clefs and routing, export "
-                         "the WAV and compare once more against the recording")
+            if not state.get("dorico"):
+                steps.append("edit the MusicXML generator in transcribe.py, then re-run with "
+                             "`--skip notes --force` and repeat until the ceiling is ~1.0 and "
+                             "the stem F1 stops improving")
+                steps.append("then import the MusicXML into Dorico, verify clefs and routing, "
+                             "export the WAV and compare once more against the recording")
+            else:
+                steps.append("export the Dorico WAV (File > Export > Audio) and compare it with "
+                             "the reference; that step is GUI-only")
+                steps.append("listen to the source and the render before changing notation")
         blocks.append(("list", steps or ["nothing left in the headless loop — import into "
                                           "Dorico for the final check"]))
     return blocks
@@ -1033,6 +1339,20 @@ def main() -> None:
     parser.add_argument("--stem-map", help="part=stem pairs, e.g. Soprano=vocals,"
                                            "Violoncello=bass")
     parser.add_argument("--basic-pitch-pkgs", help="folder holding basic_pitch + onnxruntime")
+    parser.add_argument("--notes-source", choices=("basic-pitch", "tracker"), default="basic-pitch",
+                        help="note candidates: Basic Pitch (polyphonic, default) or the tracker "
+                             "(monophonic lines, matches the ceiling's detector)")
+    parser.add_argument("--vibrato-merge", action="store_true",
+                        help="join vibrato splits in tracker notes (same held note, small pitch "
+                             "change under 100 cents) so a held note is not written as 16ths")
+    parser.add_argument("--fix-octaves", action="store_true",
+                        help="lift tracker notes heard an octave low (2f has more energy than f)")
+    parser.add_argument("--bp-onset", type=float, default=.5,
+                        help="Basic Pitch onset threshold (default 0.5)")
+    parser.add_argument("--bp-frame", type=float, default=.3,
+                        help="Basic Pitch frame threshold (default 0.3)")
+    parser.add_argument("--bp-min-length", type=int, default=58,
+                        help="Basic Pitch minimum note length in ms (default 58)")
     parser.add_argument("--skip", default="", help="comma list of stages to skip: "
                                                   "source,stems,analysis,notes,draft,render,compare")
     parser.add_argument("--force", action="store_true", help="redo stages already in run.json")

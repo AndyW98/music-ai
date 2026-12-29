@@ -107,7 +107,11 @@ map) and `local_offset_s` to each matched pair.
 ## 6. Measuring
 
 - **Offset:** the start difference of the first matched pair whose pitches
-  are within 60 cents. It is subtracted from every attack difference.
+  are within 60 cents. It is subtracted from every attack difference. When at
+  least half the pitch-matched pairs cluster within 0.25 s of their median
+  offset, that median is used instead, so one mispaired or mistimed opening
+  note cannot shift every later row. Phrase alignment keeps the first pair:
+  the spread there is drift, which the local time map absorbs.
 - **Pitch:** `(render − reference) × 100` cents.
 - **Duration:** the difference in note length, in ms.
 - **Level:** `20·log10(render note RMS / reference note RMS)` plus the gain
@@ -197,8 +201,9 @@ above and shares only the reader, tracker, segmenter and detector check.
 - The score is read with Python's `xml.etree.ElementTree`. `divisions` sets
 the units, `<backup>` and `<forward>` move the cursor, `<chord>` notes share
 the previous onset, and tied notes are merged into one. `<sound tempo>` gives
-the tempo map; bar and beat come from the measure number and the time
-signature. Only `score-partwise` is read.
+the tempo map, whether it sits inside a `<direction>` or directly under
+`<measure>` (Dorico's export writes it there); bar and beat come from the
+measure number and the time signature. Only `score-partwise` is read.
 - Each note is a steady additive tone (five harmonics) with an 8 ms attack and
 a 12 ms release. Every note is played `gap` seconds short (default **30 ms**,
 minimum **60 ms** of sound) so the tracker hears a fresh attack.

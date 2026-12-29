@@ -90,7 +90,9 @@ outputs.
 - **`diagnostics`** keeps the strict F1 and adds tuning (median cents),
   per-dimension stats, per-note `causes` and F1 with tuning and drift removed.
 - **`compare`** reports all deltas as *render minus reference*. Timing subtracts
-  one constant offset, taken from the first aligned pair within 60 cents.
+  one constant offset: the first aligned pair within 60 cents, or the median of
+  the anchor cluster when at least half the anchors agree within 0.25 s of it
+  (phrase alignment keeps the first pair).
   Levels add the gain that matches the two clips' overall RMS. The `review`
   flag is heuristic: a neighbouring note at the same pitch, 60 cents or more,
   or confidence below 0.85. `note_scores` adds mir_eval precision, recall and

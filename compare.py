@@ -512,8 +512,26 @@ def compare(reference, rendered, event_map=None, instrument_range=None, alignmen
         pairs = align(original, render)
     anchors = [(i, j) for i, j in pairs if i is not None and j is not None
                and abs(original[i].pitch - render[j].pitch) < .6]
-    # Constant offset between the files, taken from the first anchor note.
-    shift = render[anchors[0][1]].start - original[anchors[0][0]].start if anchors else None
+    # Constant offset between the files, taken from the first anchor note when
+    # the anchors agree with it — otherwise from the majority cluster's median.
+    # One mispaired opening note (a semitone off, or a neighbour) otherwise
+    # latches a spurious shift on every later row: on one transcription the
+    # first anchor was 1.4 s from the consensus of 260 anchors, and the median
+    # anchor offset was -0.07 s. Even a first anchor 30 ms from the median
+    # cost 0.09 F1 at a fine grid, because the 50 ms tolerance is tight. When
+    # half the anchors cluster within PHRASE_TOLERANCE_S of their median, that
+    # median is used. Phrase alignment keeps the first anchor: the spread there
+    # is drift, which the local time map absorbs.
+    shift = None
+    if anchors:
+        first = float(render[anchors[0][1]].start - original[anchors[0][0]].start)
+        shift = first
+        if warp is None:
+            offsets = np.array([render[j].start - original[i].start for i, j in anchors])
+            centre = float(np.median(offsets))
+            cluster = offsets[np.abs(offsets - centre) <= PHRASE_TOLERANCE_S]
+            if len(cluster) >= max(3, len(offsets) // 2):
+                shift = float(np.median(cluster))
     gain = float(20 * np.log10(reference["rms"] / rendered["rms"]))
     rows = []
     for i, j in pairs:
@@ -1602,6 +1620,13 @@ def musicxml_parts(path):
                     sound = element.find("sound")
                     if sound is not None and sound.get("tempo"):
                         tempo.append((cursor, float(sound.get("tempo"))))
+                elif element.tag == "sound":
+                    # Dorico's MusicXML export writes <sound tempo> straight
+                    # under <measure> (after a <backup>), not inside a
+                    # <direction>. Reading only directions rendered a 138 BPM
+                    # export at the 120 BPM default, shifting every note.
+                    if element.get("tempo"):
+                        tempo.append((cursor, float(element.get("tempo"))))
                 elif element.tag == "backup":
                     cursor -= int(element.findtext("duration") or 0) / divisions
                 elif element.tag == "forward":

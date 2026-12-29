@@ -438,6 +438,23 @@ class TestCompare:
         result = compare.compare(as_data(ref), as_data(ren))
         assert result["render_minus_reference_offset_s"] == pytest.approx(.2)
 
+    def test_outlier_first_anchor_yields_to_consensus(self):
+        # The render's first note is a semitone off the reference's, so the
+        # first anchor is a mispairing 1.4 s from every other anchor. The
+        # consensus offset wins instead of latching that shift on every row.
+        pitches = [60, 62, 64, 65, 67, 69, 71, 72, 74, 76]
+        ref = [note(2.0 + k * .5, 2.3 + k * .5, float(p)) for k, p in enumerate(pitches)]
+        ren = [note(1.0, 1.3, 61.)] + [
+            note(1.9 + k * .5, 2.2 + k * .5, float(p)) for k, p in enumerate(pitches)]
+        result = compare.compare(as_data(ref), as_data(ren))
+        assert result["render_minus_reference_offset_s"] == pytest.approx(-.1, abs=.01)
+
+    def test_first_anchor_kept_when_it_agrees(self):
+        ref = [note(k * .5, k * .5 + .3, float(60 + k)) for k in range(6)]
+        ren = [note(k * .5 + .2, k * .5 + .5, float(60 + k)) for k in range(6)]
+        result = compare.compare(as_data(ref), as_data(ren))
+        assert result["render_minus_reference_offset_s"] == pytest.approx(.2)
+
     def test_low_confidence_is_flagged(self):
         ref, ren = [note(0, .5, 60., confidence=.8)], [note(0, .5, 60.)]
         assert compare.compare(as_data(ref), as_data(ren))["events"][0]["review"] is True
@@ -1270,6 +1287,19 @@ def score_file(tmp_path, text=SCORE_XML, name="score.musicxml"):
 
 
 class TestMusicXmlRender:
+    def test_tempo_in_bare_sound_element(self, tmp_path):
+        # Dorico's MusicXML export writes <sound tempo> straight under <measure>
+        # (after a <backup>), not inside a <direction>. Reading only directions
+        # rendered a 138 BPM export at the 120 BPM default.
+        xml = SCORE_XML.replace('<direction><sound tempo="120"/></direction>', "")
+        xml = xml.replace(
+            '<note><pitch><step>C</step><octave>5</octave></pitch>',
+            '<backup><duration>4</duration></backup><sound tempo="138"/>'
+            '<forward><duration>4</duration></forward>'
+            '<note><pitch><step>C</step><octave>5</octave></pitch>')
+        parts, tempo = compare.musicxml_parts(score_file(tmp_path, xml))
+        assert tempo == [(0., 138.)]
+
     def test_parts_tempo_and_times(self, tmp_path):
         parts, tempo = compare.musicxml_parts(score_file(tmp_path))
         assert [p["name"] for p in parts] == ["Soprano"]

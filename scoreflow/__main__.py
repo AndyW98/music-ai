@@ -1,0 +1,92 @@
+"""Command-line entry point for offline diagnostics and evaluation."""
+
+import argparse
+import json
+from pathlib import Path
+import subprocess
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(prog="python -m scoreflow")
+    commands = parser.add_subparsers(dest="command", required=True)
+    doctor = commands.add_parser("doctor", help="Check local packages and device availability")
+    doctor.add_argument("--device", choices=["auto", "cpu", "cuda"], default="auto")
+    doctor.add_argument("--models-dir", type=Path, help="Hash local model files recursively")
+    doctor.add_argument("--probe-pdf", action="store_true", help="Run a one-bar MuseScore export")
+    doctor.add_argument("--musescore", type=Path)
+    evaluate = commands.add_parser("evaluate", help="Score pitched MIDI or CSV events")
+    evaluate.add_argument("prediction", type=Path)
+    evaluate.add_argument("--truth", required=True, type=Path)
+    evaluate.add_argument("--latency-s", type=float, default=0.,
+                          help="Known delay in seconds to subtract from predicted times")
+    evaluate.add_argument("--group-by", choices=["part"])
+    transcribe = commands.add_parser("transcribe", help="Transcribe local audio to performance MIDI")
+    transcribe.add_argument("audio", type=Path)
+    transcribe.add_argument("--run", required=True, help="New folder name under runs/")
+    transcribe.add_argument("--engine", choices=["basic-pitch", "dettato"], required=True)
+    transcribe.add_argument("--models-dir", type=Path, help="Root of local dettato weights")
+    transcribe.add_argument("--device", choices=["cpu", "cuda", "auto"], default="auto")
+    transcribe.add_argument("--until", choices=["midi"], default="midi")
+    transcribe.add_argument("--separation", choices=["none"], default="none")
+    transcribe.add_argument("--start-s", type=float, default=0.)
+    transcribe.add_argument("--end-s", type=float)
+    benchmark = commands.add_parser("benchmark", help="Compare two performance JSON files")
+    benchmark.add_argument("first", type=Path)
+    benchmark.add_argument("second", type=Path)
+    benchmark.add_argument("--truth", type=Path, help="Independent MIDI or CSV labels")
+    score = commands.add_parser("score", help="Write MusicXML and MIDI from a performance JSON file")
+    score.add_argument("performance", type=Path)
+    score.add_argument("--qpm", type=float, help="Quarter notes per minute")
+    score.add_argument("--phase-s", type=float,
+                       help="Time in seconds of the first beat of the first full bar")
+    score.add_argument("--meter", choices=["2/4", "3/4", "4/4", "6/8"])
+    score.add_argument("--key", help="For example 'G major' or 'D minor'")
+    score.add_argument("--pickup-q", help="Pickup length in quarters, such as 1 or 1/2")
+    score.add_argument("--grid", choices=["auto", "1", "1/2", "1/4", "1/8", "1/3"], default="auto",
+                       help="Shortest step in quarters. 1/3 writes eighth-note triplets")
+    score.add_argument("--layout", choices=["parts", "piano"], default="parts")
+    score.add_argument("--reduce", action="store_true", help="Keep one voice per staff")
+    score.add_argument("--title")
+    score.add_argument("--output", type=Path,
+                       help="Parent of the new score-NNN folder (default: beside the performance)")
+    for command in (doctor, evaluate, benchmark):
+        command.add_argument("--output", type=Path, default=Path("outputs"))
+    args = parser.parse_args(argv)
+    try:
+        if args.command == "benchmark":
+            from .benchmark import benchmark as compare_runs
+            print(compare_runs(args.first, args.second, args.truth, args.output))
+            return 0
+        if args.command == "transcribe":
+            from .transcribe import transcribe_audio
+            print(transcribe_audio(args))
+            return 0
+        if args.command == "score":
+            from .score import score_performance
+            print(score_performance(args))
+            return 0
+        if args.command == "doctor":
+            from .doctor import inspect_environment, probe_pdf
+            info = inspect_environment(args.device, args.models_dir)
+            if args.musescore:
+                info["musescore"] = str(args.musescore.resolve(strict=True))
+            if args.probe_pdf and not info["errors"]:
+                if not info["musescore"]:
+                    info["errors"].append("MuseScore executable missing")
+                else:
+                    try:
+                        info["pdf"] = probe_pdf(info["musescore"], args.output)
+                    except (OSError, ValueError, subprocess.SubprocessError) as exc:
+                        info["errors"].append(f"MuseScore PDF probe failed ({exc})")
+            print(json.dumps(info, indent=2))
+            return 2 if info["errors"] else 0
+        from .evaluate import evaluate as score_events, write_report
+        result = score_events(args.prediction, args.truth, args.latency_s, args.group_by == "part")
+        print(write_report(result, args.output))
+        return 0
+    except (OSError, ValueError, ImportError, RuntimeError, subprocess.SubprocessError) as exc:
+        parser.exit(2, f"Scoreflow failed ({exc})\n")
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
