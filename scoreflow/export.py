@@ -186,7 +186,10 @@ def write_score(folder, title, parts, lengths, rhythm, piano):
                     tag(mark, "per-minute", round(qpm, 2))
                     tag(direction, "sound", tempo=str(speeds[0]))
             elif index == 1 and rhythm["tempo_followed"]:
-                tag(measure, "sound", tempo=f"{speeds[bar]:.4f}")
+                # Blank words keep MuseScore from printing a tempo mark on every bar.
+                direction = tag(measure, "direction")
+                tag(tag(direction, "direction-type"), "words", " ")
+                tag(direction, "sound", tempo=f"{speeds[bar]:.4f}")
             first = True
             for staff in range(1,staff_count+1):
                 groups = defaultdict(list)

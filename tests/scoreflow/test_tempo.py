@@ -4,6 +4,7 @@ import csv
 import json
 import math
 from pathlib import Path
+import xml.etree.ElementTree as ET
 
 import numpy as np
 import pretty_midi
@@ -178,3 +179,11 @@ def test_followed_tempo_offers_no_single_rival(score):
     data = json.loads((score(play(drifting, melody())) / "score.json").read_text())
     assert data["rhythm"]["tempo_rival"] > .8
     assert not any("fits almost as well" in item for item in data["review"])
+
+
+def test_followed_tempo_prints_one_mark(score):
+    root = ET.parse(score(play(drifting, melody())) / "score.musicxml").getroot()
+    assert len(list(root.iter("metronome"))) == 1
+    # MuseScore prints a mark for a bare sound element, but not beside blank words.
+    assert not root.findall("part/measure/sound")
+    assert len(root.findall("part/measure/direction/sound")) == 16
