@@ -8,6 +8,7 @@ import xml.etree.ElementTree as ET
 import pretty_midi
 
 from .notation import DIV
+from .spelling import spell_events
 
 
 def tag(parent, name, value=None, **attrs):
@@ -17,46 +18,37 @@ def tag(parent, name, value=None, **attrs):
     return node
 
 
-def spell(pitch, fifths):
-    names = ("C Db D Eb E F Gb G Ab A Bb B" if fifths < 0 else
-             "C C# D D# E F F# G G# A A# B").split()
-    name = names[pitch % 12]
-    octave = pitch // 12 - 1
-    if fifths >= 6 and name == "F":
-        name = "E#"
-    if fifths <= -6 and name == "B":
-        name, octave = "Cb", octave + 1
-    if fifths == 7 and name == "C":
-        name, octave = "B#", octave - 1
-    if fifths == -7 and name == "E":
-        name = "Fb"
-    return name[0], {"b": -1, "#": 1}.get(name[1:], 0), octave
+BEAMS = {"eighth": 1, "16th": 2, "32nd": 3}
 
 
-def split_span(start, end, beat, triplet):
+def split_span(start, end, beat, triplets):
+    """Yield (start, duration, type, is_triplet). ``triplets`` holds beat numbers."""
     values = [(96,"whole"), (72,"half"), (48,"half"), (36,"quarter"), (24,"quarter"),
               (18,"eighth"), (12,"eighth"), (9,"16th"), (6,"16th"), (3,"32nd")]
-    if triplet:
-        values = [(8, "eighth")]
     while start < end:
         limit = end - start
+        inside = start//beat in triplets and (start % beat or limit < beat)
+        if not inside and limit > beat and end % beat and end//beat in triplets:
+            limit -= end % beat  # leave the triplet fragment for its own beat
         if start % beat:
             limit = min(limit, beat-start%beat)
         elif start % (beat*2) and limit > beat and limit != 3*beat:
             limit = beat
-        for duration, kind in values:
+        for duration, kind in ([(16,"quarter"), (8,"eighth")] if inside else values):
             if duration <= limit:
-                yield start, duration, kind
+                yield start, duration, kind, bool(inside)
                 start += duration
                 break
         else:
             raise ValueError("Unrepresentable duration on this grid")
 
 
-def write_voice(measure, events, origin, length, staff, voice, beat, triplet, fifths):
+def write_voice(measure, events, origin, length, staff, voice, beat):
     chords = defaultdict(list)
     for e in events:
         chords[max(0, e["start"]-origin), min(length, e["end"]-origin)].append(e)
+    # Only triplet positions fall between 32nd-note steps.
+    triplets = {tick // beat for span in chords for tick in span if tick % 3}
     cursor = 0
     spans = []
     for (start, end), group in sorted(chords.items()):
@@ -75,10 +67,10 @@ def write_voice(measure, events, origin, length, staff, voice, beat, triplet, fi
         tag(note, "voice", voice)
         tag(note, "staff", staff)
         return
-    pieces = [(pos, dur, kind, group) for a,b,group in spans
-              for pos,dur,kind in split_span(a,b,beat,triplet)]
+    pieces = [(pos, dur, kind, triplet, group) for a,b,group in spans
+              for pos,dur,kind,triplet in split_span(a,b,beat,triplets)]
     total = 0
-    for i, (pos, dur, kind, group) in enumerate(pieces):
+    for i, (pos, dur, kind, triplet, group) in enumerate(pieces):
         total += dur
         for j, e in enumerate(group or [None]):
             note = tag(measure, "note")
@@ -87,7 +79,7 @@ def write_voice(measure, events, origin, length, staff, voice, beat, triplet, fi
                 if j:
                     tag(note, "chord")
                 pitch = tag(note, "pitch")
-                step, alter, octave = spell(e["pitch"], fifths)
+                step, alter, octave = e["name"]
                 tag(pitch, "step", step)
                 if alter:
                     tag(pitch, "alter", alter)
@@ -111,24 +103,24 @@ def write_voice(measure, events, origin, length, staff, voice, beat, triplet, fi
                 tag(ratio, "normal-notes", 2)
             tag(note, "staff", staff)
             if e and j == 0:
-                for level, threshold in enumerate((18,9,3), 1):
-                    if dur > threshold:
-                        continue
+                for level in range(1, BEAMS.get(kind, 0)+1):
                     def connected(index):
                         if not 0 <= index < len(pieces):
                             return False
-                        p, size, _, notes = pieces[index]
-                        return notes and p//beat == pos//beat and size <= threshold
+                        p, _, other, _, notes = pieces[index]
+                        return notes and p//beat == pos//beat and BEAMS.get(other, 0) >= level
                     left, right = connected(i-1), connected(i+1)
                     if left or right:
                         tag(note, "beam", "continue" if left and right else
                             "end" if left else "begin", number=str(level))
-            if ties or (triplet and not j):
+            bracket = ("start" if triplet and pos % beat == 0 else
+                       "stop" if triplet and (pos+dur) % beat == 0 else None)
+            if ties or (bracket and not j):
                 marks = tag(note, "notations")
                 for t in ties:
                     tag(marks, "tied", type=t)
-                if triplet and not j and pos % DIV in (0, 16):
-                    tag(marks, "tuplet", type="start" if pos%DIV == 0 else "stop")
+                if bracket and not j:
+                    tag(marks, "tuplet", type=bracket)
     if total != length:
         raise ValueError("Voice does not fill its measure")
 
@@ -150,6 +142,8 @@ def write_score(folder, title, parts, lengths, rhythm, piano):
         staff_count = 2 if piano else 1
         inst = pretty_midi.Instrument(0, name=name)
         midi.instruments.append(inst)
+        for events in staves.values():
+            spell_events(events, rhythm["key"])
         origin = 0
         for bar, length in enumerate(lengths):
             number = bar if rhythm["pickup_q"] else bar+1
@@ -198,8 +192,7 @@ def write_score(folder, title, parts, lengths, rhythm, piano):
                         tag(tag(measure, "backup"), "duration", length)
                     first = False
                     write_voice(measure, notes, origin, length, staff, voice,
-                                36 if rhythm["meter"] == "6/8" else DIV,
-                                rhythm["grid_q"] == 1/3, rhythm["fifths"])
+                                36 if rhythm["meter"] == "6/8" else DIV)
             origin += length
     xml = folder / "score.musicxml"
     ET.ElementTree(root).write(xml, encoding="utf-8", xml_declaration=True)

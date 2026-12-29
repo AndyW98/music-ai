@@ -189,6 +189,7 @@ GOOD = {"notes": [dict(n, id=i) for i, n in enumerate(SCALE)]}
     (GOOD, ["--phase-s", "0.6", "--pickup-q", "0"], "precedes the pickup"),
     (GOOD, ["--phase-s", "5"], "precedes the pickup"),
     (GOOD, ["--meter", "6/8", "--grid", "1/3"], "triplet"),
+    (GOOD, ["--pickup-q", "1/3", "--grid", "1/3"], "whole quarters"),
 ])
 def test_invalid_request_leaves_no_output(tmp_path, capsys, data, options, message):
     path = tmp_path / "performance.json"
@@ -204,3 +205,101 @@ def test_score_midi_keeps_tempo_and_meter(score):
     midi = pretty_midi.PrettyMIDI(str(score(SCALE, *FIXED) / "score.mid"))
     assert midi.get_tempo_changes()[1][0] == pytest.approx(100, abs=.01)
     assert [(t.numerator, t.denominator) for t in midi.time_signature_changes] == [(4, 4)]
+
+
+def triplet(beat, pitch=60):
+    return [note(beat + i / 3, beat + (i + 1) / 3, pitch + i) for i in range(3)]
+
+
+def sixteenths(beat, pitch=70):
+    return [note(beat + i / 4, beat + (i + 1) / 4, pitch + i) for i in range(4)]
+
+
+def written(folder):
+    """(start, end) in quarters for each note after rereading the MusicXML."""
+    parts, _ = compare.musicxml_parts(folder / "score.musicxml")
+    return sorted((round(n["start_q"], 3), round(n["end_q"], 3))
+                  for part in parts for n in part["notes"])
+
+
+def test_auto_grid_mixes_triplets_and_sixteenths(score):
+    notes = [*triplet(0), *sixteenths(1), note(2, 4, 60)]
+    folder = score(notes, *FIXED)
+    assert written(folder) == sorted((round(n["start_s"] / BEAT, 3), round(n["end_s"] / BEAT, 3))
+                                     for n in notes)
+    items = measures(folder)[0].findall("note")
+    assert [bool(n.findall("time-modification")) for n in items] == [True] * 3 + [False] * 5
+    assert [t.get("type") for t in measures(folder)[0].iter("tuplet")] == ["start", "stop"]
+    assert settings(folder)["rhythm"]["triplet_beats"] == 1
+    assert "triplets in 1 beat " in (folder / "report.md").read_text(encoding="utf-8")
+
+
+def test_triplet_eighths_have_one_beam(score):
+    bar = measures(score(triplet(0), *FIXED, "--grid", "1/3"))[0]
+    assert [b.get("number") for b in bar.iter("beam")] == ["1", "1", "1"]
+
+
+def test_auto_grid_keeps_loose_sixteenths(score):
+    shift = [.03, -.03, .03, -.03]  # about 18 ms
+    notes = [dict(n, start_s=max(0, n["start_s"] + s * BEAT))
+             for beat in range(4) for n, s in zip(sixteenths(beat), shift)]
+    folder = score(notes, *FIXED)
+    assert settings(folder)["rhythm"]["triplet_beats"] == 0
+    assert [a for a, _ in written(folder)] == [i / 4 for i in range(16)]
+
+
+def test_long_and_short_triplet_joins_neighbouring_triplets(score):
+    folder = score([*triplet(0), note(1, 5 / 3, 60), note(5 / 3, 2, 62), note(2, 4, 64)], *FIXED)
+    assert written(folder)[3:5] == [(1, 1.667), (1.667, 2)]
+    pair = measures(folder)[0].findall("note")[3:5]
+    assert [n.findtext("type") for n in pair] == ["quarter", "eighth"]
+
+
+def test_hands_choose_triplets_independently(score):
+    left = [note(i / 2, (i + 1) / 2, 48) for i in range(8)]
+    right = [n for beat in range(4) for n in triplet(beat)]
+    folder = score([*left, *right], *FIXED, "--layout", "piano")
+    modified = {n.findtext("staff") for n in measures(folder)[0].findall("note")
+                if n.find("time-modification") is not None}
+    assert modified == {"1"}
+    assert len(written(folder)) == 20
+
+
+@pytest.mark.parametrize("options", [[], ["--grid", "1/3"]])
+def test_triplet_pickup_fills_whole_beat(score, options):
+    notes = [note(1 / 3, 2 / 3, 60), note(2 / 3, 1, 62), *triplet(1), note(2, 5, 64)]
+    folder = score(notes, "--qpm", "100", "--phase-s", str(BEAT), "--meter", "4/4", *options)
+    assert set(voice_lengths(measures(folder)[0]).values()) == {24}
+    assert written(folder)[0] == (.333, .667)
+
+
+def test_explicit_triplet_grid_writes_whole_beats_plainly(score):
+    bar = measures(score([note(0, 1, 60), note(1, 4, 62)], *FIXED, "--grid", "1/3"))[0]
+    assert not list(bar.iter("time-modification"))
+
+
+def spellings(folder):
+    marks = {None: "", "1": "#", "2": "##", "-1": "b", "-2": "bb"}
+    return [p.findtext("step") + marks[p.findtext("alter")] + p.findtext("octave")
+            for p in ET.parse(folder / "score.musicxml").iter("pitch")]
+
+
+@pytest.mark.parametrize("key, pitches, expected", [
+    ("D minor", [62, 61, 62], ["D4", "C#4", "D4"]),
+    ("D minor", [69, 71, 73, 74], ["A4", "B4", "C#5", "D5"]),
+    ("G minor", [67, 66, 65, 63], ["G4", "F#4", "F4", "Eb4"]),
+    ("C# minor", [61, 60, 61], ["C#4", "B#3", "C#4"]),
+    ("C major", [60, 70, 69], ["C4", "Bb4", "A4"]),
+    ("C major", [62, 63, 64], ["D4", "D#4", "E4"]),
+    ("C major", [64, 63, 62], ["E4", "Eb4", "D4"]),
+    ("F major", [65, 66, 67], ["F4", "F#4", "G4"]),
+    ("Gb major", [66, 71, 65], ["Gb4", "Cb5", "F4"]),
+])
+def test_spelling_follows_key_and_motion(score, key, pitches, expected):
+    notes = [note(i, i + 1, p) for i, p in enumerate(pitches)]
+    assert spellings(score(notes, *FIXED[:-1], key)) == expected
+
+
+def test_tied_note_keeps_its_spelling(score):
+    folder = score([note(0, 3, 62), note(3, 5, 63), note(5, 8, 64)], *FIXED)
+    assert [s for s in spellings(folder) if s[0] == "D"] == ["D4", "D#4", "D#4"]

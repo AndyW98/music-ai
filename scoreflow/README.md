@@ -67,9 +67,17 @@ Current limits:
 
 - One tempo is used for the whole piece.
 - Bar lines start at the first detected beat unless `--phase-s` is given.
-- The automatic grid picks eighths or sixteenths. Pass `--grid 1/3` for
-  triplets. Triplets and sixteenths cannot be mixed, and 6/8 cannot use 1/3.
-- Accidentals follow the key signature alone, so C# in D minor is written Db.
+- The automatic grid picks eighths or sixteenths for the piece, and eighth-note
+  triplets beat by beat for each staff. A beat needs attacks on both inner
+  triplet positions, or a neighbouring triplet beat. Swing written as long and
+  short pairs, and quarter-note triplets, are therefore missed. Loose timing at
+  fast tempos also hides triplets. `--grid 1/3` forces triplets everywhere, and
+  any other explicit grid turns them off. 6/8 has no triplets.
+- A piece made only of triplets can get the wrong estimated tempo. Check the
+  tempo candidates in the report and pass `--qpm`.
+- Note names follow the key, with raised sixths and sevenths in minor. Other
+  chromatic notes lean towards the next note in the voice. A wrong key estimate
+  gives wrong names, so pass `--key` when you know it.
 - Percussion is counted but left out.
 - PDF export is not available yet. Open the MusicXML in a notation program.
 

@@ -33,12 +33,14 @@ def next_folder(root):
 
 def report_lines(title, source, rhythm, given):
     grid = {1/3: "1/3", .125: "1/8", .25: "1/4", .5: "1/2", 1.: "1"}[rhythm["grid_q"]]
+    count = rhythm["triplet_beats"]
+    mixed = f", with triplets in {count} beat{'s' * (count != 1)}" if count else ""
     choices = [("Tempo", f"{round(rhythm['qpm'], 2):g} BPM", given["qpm"]),
                ("First beat", f"{rhythm['phase_s']:.3f} s", given["phase_s"]),
                ("Meter", rhythm["meter"], given["meter"]),
                ("Key", rhythm["key"], given["key"]),
                ("Pickup", f"{rhythm['pickup_q']:g} quarters", given["pickup_q"]),
-               ("Grid", f"{grid} quarter", given["grid"])]
+               ("Grid", f"{grid} quarter{mixed}", given["grid"])]
     rivals = ", ".join(f"{bpm:g}" for bpm in rhythm["tempo_candidates"]) or "none"
     warning = [] if given["phase_s"] else [
         "Bar lines are assumed to start at the first detected beat. If they fall on the",

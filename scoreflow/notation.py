@@ -37,6 +37,28 @@ def assign_voices(events, reduce):
                 e["voice"] = voice + 1
 
 
+def find_triplets(positions):
+    """Beats whose attacks clearly fit eighth-note triplets better than sixteenths."""
+    beats = defaultdict(list)
+    for tick in positions:
+        beats[math.floor(tick / DIV)].append(tick % DIV)
+    found, partial = set(), set()
+    for beat, offsets in beats.items():
+        def error(step):
+            return sum((x - round(x/step)*step)**2 for x in offsets)
+        inner = {round(x/8)*8 for x in offsets} & {8, 16}
+        if inner and error(8) < .5 * error(6):
+            (found if len(inner) == 2 else partial).add(beat)
+    # One inner attack alone could be a loose sixteenth. Trust it beside a full triplet.
+    queue = list(found)
+    while queue:
+        beat = queue.pop()
+        for near in {beat-1, beat+1} & partial - found:
+            found.add(near)
+            queue.append(near)
+    return found
+
+
 def quantize(notes, args):
     if not notes or not any(not n["is_drum"] for n in notes):
         raise ValueError("No pitched notes to score")
@@ -57,33 +79,58 @@ def quantize(notes, args):
     period = 60 / rhythm["qpm"]
     def ticks(seconds):
         return (seconds - rhythm["phase_s"]) * DIV / period
+    def place(n):
+        if args.layout == "piano":
+            return "Piano", 2 if round(n["pitch"]) < 60 else 1
+        return f"{n['part'].title()} {n['track']+1}", 1
+    everywhere = args.grid == "1/3"
+    if everywhere and rhythm["meter"] == "6/8":
+        raise ValueError("The triplet grid needs a quarter-note beat, not 6/8")
+    if everywhere and pickup % DIV:
+        raise ValueError("The triplet grid needs a pickup in whole quarters")
+    triplets = defaultdict(set)
+    if args.grid == "auto" and rhythm["meter"] != "6/8":
+        attacks = defaultdict(list)
+        for n in pitched:
+            attacks[place(n)].append(ticks(n["start_s"]))
+        # A triplet pickup is written as a whole beat and must fit before the bar.
+        earliest = 0 if pickup % DIV else 1 - bar//DIV
+        triplets.update({staff: {b for b in find_triplets(positions) if b >= earliest}
+                         for staff, positions in attacks.items()})
+    def in_triplet(tick, staff):
+        return everywhere or math.floor(tick / DIV) in triplets[staff]
     if args.grid == "auto":
-        # Prefer eighths when at least 90% of attacks already fit.
-        step = next((s for s in (12, 6) if sum(abs(ticks(n["start_s"]) -
-                    round(ticks(n["start_s"])/s)*s)*period/DIV <= .05
-                    for n in pitched) >= .9 * len(pitched)), 6)
+        # Prefer eighths when at least 90% of attacks outside triplets already fit.
+        plain = [t for n in pitched for t in [ticks(n["start_s"])] if not in_triplet(t, place(n))]
+        step = next((s for s in (12, 6) if sum(abs(t - round(t/s)*s)*period/DIV <= .05
+                    for t in plain) >= .9 * len(plain)), 6)
     else:
         step = int(Fraction(args.grid) * DIV)
-    if step == 8 and rhythm["meter"] == "6/8":
-        raise ValueError("The triplet grid needs a quarter-note beat, not 6/8")
     if bar % step or pickup % step:
         raise ValueError("Grid must divide the bar and pickup")
-    first = min(round(ticks(n["start_s"])/step)*step for n in pitched)
+    def unit(tick, staff):
+        return 8 if in_triplet(tick, staff) else step
+    def snap(seconds, staff):
+        tick = ticks(seconds)
+        size = unit(tick, staff)
+        return round(tick/size)*size
+    first = min(snap(n["start_s"], place(n)) for n in pitched)
     if first < 0 and args.pickup_q is None:
         pickup = min(bar-step, -first)
+        if first % step or everywhere:
+            pickup = min(bar-DIV, math.ceil(-first / DIV) * DIV)
     if first < -pickup:
         raise ValueError("An attack precedes the pickup. Check phase and pickup length")
-    rhythm.update(grid_q=step/DIV, pickup_q=int(pickup)/DIV, bar_ticks=bar)
+    rhythm.update(grid_q=step/DIV, pickup_q=int(pickup)/DIV, bar_ticks=bar,
+                  triplet_beats=len(set().union(*triplets.values())))
     parts = {}
     unique = {}
     for n in sorted(pitched, key=lambda n: n["start_s"]):
         pitch = round(n["pitch"])
-        start = round(ticks(n["start_s"])/step)*step + int(pickup)
-        end = max(start+step, round(ticks(n["end_s"])/step)*step + int(pickup))
-        if args.layout == "piano":
-            part, staff = "Piano", 2 if pitch < 60 else 1
-        else:
-            part, staff = f"{n['part'].title()} {n['track']+1}", 1
+        part, staff = where = place(n)
+        start = snap(n["start_s"], where)
+        end = max(start + unit(start, where), snap(n["end_s"], where)) + int(pickup)
+        start += int(pickup)
         parts.setdefault(part, defaultdict(list))
         key = (part, staff, start, pitch)
         if key in unique:
