@@ -158,6 +158,14 @@ def each_stem(infer, stems):
         tracks, info = [], {}
         for stem, path in stems.items():
             found, info[stem] = infer(path)
+            if stem.lower() == "vocals":
+                # An engine may hear one singer as several instruments.
+                sung = [track for track in found if not track[2]]
+                if sung:
+                    notes = sorted(note for track in sung for note in track[3])
+                    tracks.append((stem, sung[0][1], False, notes))
+                tracks += [(f"{stem} {name}", *rest) for name, *rest in found if rest[1]]
+                continue
             tracks += [(stem if len(found) == 1 else f"{stem} {name}", program, drum, notes)
                        for name, program, drum, notes in found]
         return tracks, info
@@ -226,8 +234,12 @@ def transcribe_in(args, spare):
             separation["studio_group"] = args.studio_group
         separation["sha256"] = {name: digest(path) for name, path in stems.items()}
         # Basic Pitch has no percussion output and hears pitches in drum hits.
-        if missing := [k for k in keep if k not in [n.lower() for n in stems]]:
+        there = {n.lower() for n in stems}
+        # vocals,piano/other means vocals, and the piano or else the other stem.
+        found = [next((k for k in choice.split("/") if k in there), None) for choice in keep]
+        if missing := [choice for choice, name in zip(keep, found) if not name]:
             raise ValueError(f"No stem named {', '.join(missing)}. There are {', '.join(stems)}")
+        keep = found
         skipped = [n for n in stems if args.engine == "basic-pitch" and n.lower() == "drums"
                    or keep and n.lower() not in keep]
         separation["skipped"] = skipped

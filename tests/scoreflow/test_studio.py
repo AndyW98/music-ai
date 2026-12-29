@@ -89,6 +89,26 @@ def test_missing_chosen_stem_names_the_others(studio, capsys):
     assert "piano" in message and "vocals" in message
 
 
+def test_a_chosen_stem_can_name_alternatives(studio, capsys):
+    studio.shares = {"vocals": .5, "bass": .2, "other": .3}
+    run(studio, "--keep-stems", "vocals,piano/other,guitar/other")
+    data = json.loads(Path(capsys.readouterr().out.strip()).read_text())
+    assert {n["part"] for n in data["notes"]} == {"vocals", "other"}
+
+
+def test_singing_stays_one_part(studio, capsys, monkeypatch):
+    def load(engine, device, models_dir):
+        tracks = [("Voice", 52, False, [(0., .4, 69, 90)]), ("Violin", 40, False, [(.5, .9, 71, 90)]),
+                  ("Drums", 0, True, [(0., .1, 38, 90)])]
+        return (lambda audio: (tracks, {})), {"device": "cpu", "version": "test"}
+    monkeypatch.setattr(transcribe, "load_engine", load)
+    run(studio)
+    notes = json.loads(Path(capsys.readouterr().out.strip()).read_text())["notes"]
+    assert [n["pitch"] for n in notes if n["part"] == "vocals"] == [69, 71]
+    assert {n["part"] for n in notes if "vocals" in n["part"] and not n["is_drum"]} == {"vocals"}
+    assert "bass Violin" in {n["part"] for n in notes}
+
+
 def test_model_must_be_downloaded_and_separate_instruments(studio, capsys):
     assert "Download" in refused(capsys, studio, model=ROFORMER)
     assert "HTDemucs" in refused(capsys, studio, model="audio-cpp/audio.cpp-gguf/Speech-GGUF")

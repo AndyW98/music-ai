@@ -88,7 +88,8 @@ python -m scoreflow transcribe song.wav --run song --engine basic-pitch --separa
 
 `studio` lists the separation models. `--studio-url` changes the address.
 `--keep-stems` transcribes only the named stems and works with every kind of
-separation. The model must already be downloaded in Studio, and loading it may
+separation. `vocals,piano/other` takes the piano, or the other stem when there is no
+piano. A vocals stem always gives one part. The model must already be downloaded in Studio, and loading it may
 unload another. The stems are saved in `runs/<name>/stems/`. For one instrument
 without separation, `--part-name Vocals` names the part.
 

@@ -77,7 +77,7 @@ function notesTab(run, signal) {
     el("tbody", {}, run.tracks.map((t) => el("tr", {},
       el("td", {}, el("input", { type: "checkbox", checked: true, "aria-label": `Show ${t.part}`,
         onchange: (event) => { view.visible(t.track, event.target.checked); page = 0; showTable(); } })),
-      el("td", {}, el("span", { class: "swatch" }), t.part, asked(t.part) ? el("strong", {}, " (your instrument)") : null),
+      el("td", {}, el("span", { class: "swatch" }), t.part, asked(t.part) ? el("strong", {}, " (you ticked this)") : null),
       el("td", {}, t.notes.toLocaleString()), el("td", {}, t.is_drum ? "Percussion" : `${pitchName(t.low)} to ${pitchName(t.high)}`))))));
   parts.querySelectorAll(".swatch").forEach((s, i) => { s.style.background = COLOURS[run.tracks[i].track % COLOURS.length]; });
 
@@ -85,7 +85,7 @@ function notesTab(run, signal) {
   return [ownScore(run, signal),
     el("section", {}, el("div", { class: "row" }, sound.button, recording), view.node),
     el("section", {}, el("h2", {}, "Parts"), words.length && run.tracks.length > 1 && !run.tracks.some((t) => asked(t.part))
-      ? el("p", { class: "note" }, "No part carries the name of the instrument you chose.") : null, parts),
+      ? el("p", { class: "note" }, "No part carries the name of an instrument you ticked.") : null, parts),
     el("details", {}, el("summary", {}, "All notes"), place),
     el("details", {}, el("summary", {}, "How it was made"), table(null, [
       ["Engine", `${run.engine} ${f.version || ""}`], ["Ran on", run.device], f.fallback_reason ? ["Moved to CPU because", f.fallback_reason] : null,

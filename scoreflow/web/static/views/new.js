@@ -7,12 +7,20 @@ function remembered() {
   try { return { ...fresh(), ...JSON.parse(sessionStorage.getItem(KEEP)) }; } catch { return fresh(); }
 }
 
-/** Radio buttons. Unavailable choices stay visible with the reason. */
+/** Answers saved before several instruments could be ticked. */
+function current({ instrument, present, ...answers }) {
+  const old = { multi: ["everything"], "piano-vocals": ["piano", "vocals"] };
+  return instrument ? { ...answers, instruments: old[instrument] || [instrument] } : answers;
+}
+
+/** Radio buttons, or checkboxes when the value is a list. Unavailable choices stay visible with the reason. */
 function question(title, name, choices, value, onPick) {
+  const several = Array.isArray(value);
   return el("fieldset", {}, el("legend", {}, title), el("div", { class: "choices" }, choices.map((choice) =>
     el("label", { class: choice.reason ? "choice off" : "choice" },
-      el("input", { type: "radio", name, value: choice.id, checked: choice.id === value,
-        disabled: Boolean(choice.reason), onchange: () => onPick(choice.id) }),
+      el("input", { type: several ? "checkbox" : "radio", name, value: choice.id,
+        checked: several ? value.includes(choice.id) : choice.id === value,
+        disabled: Boolean(choice.reason), onchange: (event) => onPick(choice.id, event.target.checked) }),
       el("span", {}, choice.name, choice.reason ? el("small", {}, choice.reason) : null)))));
 }
 
@@ -51,13 +59,14 @@ export async function newView({ query, signal }) {
   // Labels and scores are uploaded for the accuracy checks; they are not recordings.
   const recordings = uploads.files.filter((f) => !/\.(midi?|csv|json|musicxml|xml|mxl)$/i.test(f.name));
   const state = remembered();
+  state.answers = current(state.answers);
   if (query.get("again")) {
     const { runs } = await api("/api/runs");
     const old = runs.find((r) => r.name === query.get("again"))?.settings;
     if (old) {
       const { audio, run, start_s, end_s, answers, score, words, ...form } = old.form;
       Object.assign(state, fresh(), { audio, name: run, start_s: start_s || "", end_s: end_s || "",
-        answers: answers || {}, engineForm: !answers, form });
+        answers: current(answers || {}), engineForm: !answers, form });
     }
   }
   const save = () => { if (!signal.aborted) sessionStorage.setItem(KEEP, JSON.stringify(state)); };
@@ -173,38 +182,43 @@ export async function newView({ query, signal }) {
     const swap = el("button", { type: "button", class: "link", onclick: () => {
       state.engineForm = !state.engineForm; save(); showChoices();
     } }, state.engineForm ? "Answer questions instead" : "Use the engine form instead");
+    const { name, value } = choices.contains(document.activeElement) ? document.activeElement : {};
     choices.replaceChildren(el("h2", {}, state.engineForm ? "Engine" : "What is in it?"), ...(state.engineForm ? engineForm() : interview()), swap);
+    // Redrawing must not lose the place of someone who uses the keyboard.
+    if (name) [...choices.querySelectorAll("[name]")].find((e) => e.name === name && e.value === value)?.focus();
     showReview();
   }
 
   function interview() {
     const a = state.answers;
-    const pick = (name) => (value) => {
-      a[name] = value;
-      if (name === "instrument") { delete a.contains; delete a.present; delete a.keep; }
-      if (name === "contains") delete a.present;
+    const ticked = a.instruments || [];
+    const pick = (name) => (value) => { a[name] = value; save(); showChoices(); };
+    const list = [question("Which instruments should be written? Tick all you want.", "instruments", catalogue.instruments, ticked, (id, on) => {
+      a.instruments = on ? [...ticked, id] : ticked.filter((i) => i !== id);
+      if (!alone()) delete a.contains;
       save(); showChoices();
-      choices.querySelector(`input[name="${name}"]:checked`)?.focus();
-    };
-    const chosen = catalogue.instruments.find((i) => i.id === a.instrument);
-    const solo = chosen?.group === "solo";
-    const list = [
-      question("One instrument", "instrument", catalogue.instruments.filter((i) => i.group === "solo"), a.instrument, pick("instrument")),
-      question("Several parts", "instrument", catalogue.instruments.filter((i) => i.group === "several"), a.instrument, pick("instrument"))];
-    if (solo) list.push(question("What does your recording contain?", "contains", catalogue.contains, a.contains, pick("contains")));
-    if (solo && a.contains && a.contains !== "one") {
-      list.push(question(`Is ${chosen.name.toLowerCase()} one of the instruments in this recording?`, "present", catalogue.present, a.present, pick("present")));
-    }
+    })];
+    if (alone()) list.push(question("What does your recording contain?", "contains", catalogue.contains, a.contains, pick("contains")));
     if (answered() && a.contains !== "one") {
+      // Only separation reliably gives the singing its own part, so suggest it when it can work.
+      const sung = ticked.includes("vocals");
+      if (sung && !a.separate) {
+        if (!studio) askStudio();
+        else if (studio.ready) a.separate = "studio";
+      }
       list.push(question("Separate the instruments first?", "separate", [
         { id: "no", name: "No, use the full mix" },
         { id: "studio", name: "Yes, with Unsloth Studio. Each instrument group gets its own part" }],
       a.separate || "no", pick("separate")));
+      if (sung && !a.separate && studio && !studio.ready) {
+        list.push(el("p", { class: "note" }, "To give the vocals a part of their own, set up Unsloth Studio. ",
+          `${studio.reason}. `, el("a", { href: "#/setup" }, "Open Setup")));
+      }
       if (a.separate === "studio") {
         list.push(studioModel(a.studio_model, (id) => { a.studio_model = id; save(); showReview(); }));
-        if (catalogue.stems[a.instrument]) {
-          list.push(question("Which parts do you want?", "keep", [{ id: "all", name: "Every part" },
-            { id: "only", name: `Only ${chosen.name.toLowerCase()}` }], a.keep || "all", pick("keep")));
+        if (!ticked.includes("everything")) {
+          list.push(question("Which parts do you want?", "keep", [{ id: "only", name: "Only what I ticked" },
+            { id: "all", name: "Every part" }], a.keep || "only", pick("keep")));
         }
       }
     }
@@ -223,10 +237,14 @@ export async function newView({ query, signal }) {
     return list;
   }
 
+  /** One instrument is ticked, so it could be the only one in the recording. */
+  function alone() {
+    const ticked = state.answers.instruments || [];
+    return ticked.length === 1 && ticked[0] !== "everything";
+  }
+
   function answered() {
-    const a = state.answers;
-    const chosen = catalogue.instruments.find((i) => i.id === a.instrument && !i.reason);
-    return chosen && (chosen.group === "several" || a.contains === "one" || (a.contains && a.present));
+    return Boolean(state.answers.instruments?.length && (!alone() || state.answers.contains));
   }
 
   function engineForm() {

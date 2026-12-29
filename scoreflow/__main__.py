@@ -46,7 +46,8 @@ def main(argv=None):
     transcribe.add_argument("--studio-dir", type=Path, help="Unsloth Studio folder")
     transcribe.add_argument("--studio-group", help="Group id of one earlier Studio separation")
     transcribe.add_argument("--keep-stems", metavar="NAMES",
-                            help="Transcribe only these stems, such as vocals or vocals,bass")
+                            help="Transcribe only these stems, such as vocals or vocals,bass. "
+                                 "piano/other means piano, or other when there is no piano")
     transcribe.add_argument("--part-name", help="Name of the part when the engine writes only one")
     transcribe.add_argument("--start-s", type=float, default=0.)
     transcribe.add_argument("--end-s", type=float)

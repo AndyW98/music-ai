@@ -219,6 +219,12 @@ Songscription's flow, in its own order, for reference:
 Our interview follows the same questions and wording where the answer maps
 onto something Scoreflow can do, and is honest where it cannot:
 
+**Changed since:** the instruments are checkboxes in one list, "Everything in the
+recording" replaces Multi-Instrument, and ticking Piano and Vocals replaces
+Piano + vocals. Step 2 is asked only when one instrument is ticked, and step 3 is
+gone. With Vocals ticked in a mix, separation by Unsloth Studio is preselected when
+Studio is ready. The steps below describe the first version.
+
 **Step 1 — Which instrument?** The same two groups, but only the choices
 Scoreflow can serve:
 

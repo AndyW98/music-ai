@@ -37,8 +37,8 @@ Ctrl+C there to stop the server, which also cancels unfinished work.
    here, and the Python of Rubato's environment if you use it. Nothing is
    downloaded.
 2. **New transcription** takes a recording. You can choose an excerpt, and files
-   that cannot be read directly can be converted with FFmpeg. Answer the
-   questions about the instruments, or use the engine form to choose the engine
+   that cannot be read directly can be converted with FFmpeg. Tick
+   the instruments you want, vocals included, and answer the questions about them, or use the engine form to choose the engine
    and separated stems yourself. For a mix, you can have Unsloth Studio separate
    the instruments first, as described below.
 3. **Activity** follows the work. You can leave the page while it runs, or cancel
@@ -63,9 +63,13 @@ to split the recording into vocals, bass, drums and other instruments first.
    Under Settings, API, make a key with full access.
 2. In **Setup**, paste the key. Change the address only if Studio does not run at
    `http://127.0.0.1:8888`. Setup then lists Studio's separation models.
-3. In **New transcription**, answer "Separate the instruments first?" with yes and
-   pick the model. For vocals, bass, piano and acoustic guitar you can keep only
-   that part. Piano and guitar need a model that gives them their own stem.
+3. In **New transcription**, tick the instruments you want. With vocals ticked and
+   Studio ready, "Separate the instruments first?" is already on yes. Pick the model.
+
+"Only what I ticked" leaves the other parts out. The singing always comes out as one
+part named vocals. An instrument without a stem of its own, such as a violin, or the
+piano in a four-stem model, comes from the rest of the band, so that part can hold
+other instruments too.
 
 Scoreflow loads the model in Studio, which may unload the one Studio has loaded.
 It sends the recording, or only your excerpt, to the address in Setup, checks that

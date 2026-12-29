@@ -350,16 +350,18 @@ def test_catalogue_offers_only_what_works():
     assert {m["name"] for m in found["meters"] if not m.get("reason")} == set(METERS)
     blocked = {c["id"] for c in found["instruments"] if c.get("reason")}
     assert blocked == {"drums", "lead-sheet", "chord-chart"}
+    assert "vocals" in {c["id"] for c in found["instruments"]} - blocked
     assert [r["id"] for r in found["results"] if r.get("reason")] == ["arrangement"]
 
 
 @pytest.mark.parametrize("answers, engine, layout", [
-    ({"instrument": "piano", "contains": "one"}, "rubato", "piano"),
-    ({"instrument": "piano", "contains": "many"}, "dettato", "parts"),
-    ({"instrument": "piano", "contains": "unsure"}, "dettato", "parts"),
-    ({"instrument": "violin", "contains": "one"}, "dettato", "parts"),
-    ({"instrument": "multi"}, "dettato", "parts"),
-    ({"instrument": "piano-vocals"}, "dettato", "parts")])
+    ({"instruments": ["piano"], "contains": "one"}, "rubato", "piano"),
+    ({"instruments": ["piano"], "contains": "many"}, "dettato", "parts"),
+    ({"instruments": ["piano"], "contains": "unsure"}, "dettato", "parts"),
+    ({"instruments": ["violin"], "contains": "one"}, "dettato", "parts"),
+    ({"instruments": ["everything"]}, "dettato", "parts"),
+    ({"instruments": ["piano", "vocals"]}, "dettato", "parts"),
+    ({"instruments": ["piano", "everything"], "contains": "one"}, "dettato", "parts")])
 def test_answers_choose_engine(answers, engine, layout):
     found = plan(answers, READY)
     assert (found["engine"], found["score"]["layout"]) == (engine, layout)
@@ -367,7 +369,7 @@ def test_answers_choose_engine(answers, engine, layout):
 
 
 def test_answers_fall_back_to_what_is_ready():
-    solo = {"instrument": "piano", "contains": "one"}
+    solo = {"instruments": ["piano"], "contains": "one"}
     found = plan(solo, READY | {"rubato": False})
     assert found["engine"] == "dettato" and "Rubato" in " ".join(found["notes"])
     found = plan(solo, {"basic-pitch": True})
@@ -376,12 +378,13 @@ def test_answers_fall_back_to_what_is_ready():
 
 
 def test_interview_answers_make_a_command(page, audio):
-    found = page.post("/api/interview", {"instrument": "violin", "contains": "many",
-                                         "present": "no", "key": "G major", "meter": "3/4"}).data
+    found = page.post("/api/interview", {"instruments": ["violin"], "contains": "many",
+                                         "key": "G major", "meter": "3/4"}).data
     assert found["score"] == {"layout": "parts", "key": "G major", "meter": "3/4"}
-    assert any("Multi-Instrument" in note for note in found["notes"])
-    for bad in ({"instrument": "drums"}, {"instrument": "x"}, {"instrument": "piano"},
-                {"instrument": "multi", "meter": "5/4"}, {"instrument": "multi", "key": "x"}):
+    many = {"instruments": ["everything"]}
+    for bad in ({"instruments": ["drums"]}, {"instruments": ["piano", "x"]}, {"instruments": []}, {},
+                {"instruments": "piano"}, {"instruments": [["piano"]]}, {"instruments": ["piano"]},
+                many | {"meter": "5/4"}, many | {"key": "x"}):
         assert page.post("/api/interview", bad).status == 400
 
 
@@ -470,23 +473,27 @@ def test_studio_error_leaves_out_the_progress(page, studio, audio):
     assert "Loading" not in job["error"]
 
 
-def test_vocals_from_a_mix_can_be_separated():
-    ask = {"instrument": "vocals", "contains": "many", "present": "yes"}
+def test_ticked_instruments_choose_the_stems():
+    studio = {"separate": "studio", "studio_model": DEMUCS}
+    ask = {"instruments": ["vocals"], "contains": "many"}
     found = plan(ask, READY)
     assert found["separation"] == "none" and "separate" in " ".join(found["notes"]).lower()
-    found = plan(ask | {"separate": "studio", "studio_model": DEMUCS, "keep": "only"}, READY)
+    found = plan(ask | studio, READY)
     assert (found["separation"], found["studio_model"], found["keep_stems"]) == (
         "studio", DEMUCS, "vocals")
-    found = plan(ask | {"separate": "studio", "studio_model": DEMUCS}, READY)
-    assert not found["keep_stems"]
-    found = plan({"instrument": "piano-vocals", "separate": "studio", "studio_model": DEMUCS}, READY)
-    assert found["separation"] == "studio"
+    assert not plan(ask | studio | {"keep": "all"}, READY)["keep_stems"]
+    # Four-stem models put the piano in "other", and two-stem models in "instrumental".
+    found = plan({"instruments": ["vocals", "piano", "bass-guitar"]} | studio, READY)
+    assert found["keep_stems"] == "vocals,piano/other/instrumental,bass/instrumental"
+    assert {"vocal", "piano", "bass"} <= set(found["words"])
+    assert not plan({"instruments": ["vocals", "everything"]} | studio, READY)["keep_stems"]
     with pytest.raises(ValueError, match="model"):
         plan(ask | {"separate": "studio"}, READY)
 
 
 def test_solo_recording_is_named_and_never_separated():
-    ask = {"instrument": "vocals", "contains": "one", "separate": "studio", "studio_model": "x"}
+    ask = {"instruments": ["vocals"], "contains": "one", "separate": "studio",
+           "studio_model": "x"}
     found = plan(ask, {"basic-pitch": True})
     assert found["separation"] == "none" and found["part_name"] == "Vocals"
     assert not plan(ask, READY)["part_name"]
