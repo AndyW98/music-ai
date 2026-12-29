@@ -446,9 +446,9 @@ differs from the text above:
 - CUDA stays selectable. The transcription reports it when it is not available.
 - The whole note list is sent at once and paged in the browser.
 - There is no setting for the output folder.
-- The look follows <https://www.uistyleguide.com/style/glassmorphism>. The glass is
-  slightly thinner and violet covers more of the background than there, so white
-  text keeps a contrast of at least 4.5 to 1. Check that when you change colours.
+- The look follows <https://www.uistyleguide.com/style/glassmorphism>. The
+  background is more muted and the glass slightly thinner than there. White text
+  keeps a contrast of at least 4.5 to 1. Check that when you change colours.
 - Not yet checked on Windows: cancelling a job and MuseScore 4.
 
 | Phase | Deliverable | Done when |
