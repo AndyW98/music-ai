@@ -45,6 +45,13 @@ def test_score_pdf(performance, monkeypatch, capsys):
     assert json.loads((folder / "score.json").read_text())["pdf"] == "score.pdf"
 
 
+@pytest.mark.parametrize("code", [1320, 40])
+def test_score_that_musescore_cannot_read(performance, monkeypatch, capsys, code):
+    fake(monkeypatch, error=subprocess.CalledProcessError(code, "MuseScore"))
+    assert main(["score", str(performance), "--engrave", "pdf", "--musescore", __file__]) == 2
+    assert "could not read score.musicxml" in capsys.readouterr().err
+
+
 @pytest.mark.parametrize("problem", [
     {"error": subprocess.TimeoutExpired("MuseScore", 120)},
     {"error": subprocess.CalledProcessError(1, "MuseScore", stderr=b"no fonts")},

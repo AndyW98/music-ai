@@ -152,7 +152,9 @@ for the time in seconds of the first downbeat after any pickup, and `--pickup-q`
 pickup length in quarters. `--layout piano` splits the hands at a pitch that
 moves with the music. In the other layout, a part gets two staves when at least
 10% of its notes (and at least four) are E3 or lower, and as many are E4 or
-higher. `--reduce` keeps one voice per staff and shortens held notes.
+higher. A staff gets at most four voices, which is all MuseScore 4 reads, so in
+dense passages some notes end early and the report counts them. `--reduce` keeps
+one voice per staff and shortens held notes.
 
 Add `--engrave pdf` for a `score.pdf` made by a local MuseScore. It is found on
 PATH or in its usual install folder. Pass `--musescore PATH` otherwise. The

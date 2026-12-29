@@ -388,3 +388,28 @@ def test_wide_part_does_not_change_other_parts(score):
 def test_few_low_notes_keep_one_staff(score):
     folder = score([*SCALE, *[note(8 + i, 9 + i, 72) for i in range(8)], note(0, 1, 45)], *FIXED)
     assert measures(folder)[0].find("attributes/staves") is None
+
+
+def test_a_staff_never_needs_more_than_four_voices(score):
+    # MuseScore 4 refuses a file with a fifth voice on one staff.
+    held = [note(i / 2, 4, 60 + 2 * i) for i in range(7)]
+    folder = score(held, *FIXED)
+    bar = measures(folder)[0]
+    assert set(voice_lengths(bar)) == {"1", "2", "3", "4"}
+    assert set(voice_lengths(bar).values()) == {96}
+    assert {int(float(r["pitch"])) for r in event_rows(folder)} == {60 + 2 * i for i in range(7)}
+    assert "3 notes end early" in (folder / "report.md").read_text()
+
+
+def test_one_chord_with_many_releases_fits_four_voices(score):
+    folder = score([note(0, 4 - i / 2, 60 + 2 * i) for i in range(7)], *FIXED)
+    lengths = voice_lengths(measures(folder)[0])
+    assert len(lengths) == 4 and set(lengths.values()) == {96}
+    assert len(event_rows(folder)) == 7
+
+
+def test_four_voices_are_left_alone(score):
+    folder = score([note(i / 2, 4, 60 + 2 * i) for i in range(4)], *FIXED)
+    assert [float(r["time_s"]) + float(r["duration_s"]) for r in event_rows(folder)] == [
+        pytest.approx(4 * BEAT)] * 4
+    assert "end early" not in (folder / "report.md").read_text()

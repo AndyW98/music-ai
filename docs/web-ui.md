@@ -96,6 +96,7 @@ uploads and runs yourself in the file manager.
 | The page says the link is not valid | The link changes on every start. Use the newest one from the terminal. |
 | A run has no finished transcription | It failed, was cancelled or the server stopped. Use "Try again", which needs a new name. |
 | The score is ready, but there is no PDF | MuseScore failed or was not found. Set its path in Setup, or open the MusicXML in your own program. |
+| MuseScore could not read the score | Scores made before staffs were limited to four voices can do this. Write the score again. |
 | Unsloth Studio is not answering | Start Studio, then compare its address with the one in Setup. |
 | The stems do not add up to the recording | The model changed the sound or left something out. Choose another model. |
 | An engine is not ready | Setup gives the reason. The engine must be installed for the Python that runs the server. Rubato has its own environment. |

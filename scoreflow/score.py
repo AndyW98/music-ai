@@ -9,7 +9,7 @@ import subprocess
 from .beats import read_beats
 from .engrave import export_pdf, find_musescore
 from .export import write_score
-from .notation import quantize
+from .notation import MAX_VOICES, quantize
 from .transcribe import digest
 
 
@@ -53,6 +53,9 @@ def review_items(parts, rhythm, given, piano, tapped):
     if rhythm["moved_attacks"]:
         items.append(f"{plural(rhythm['moved_attacks'], 'attack')} moved more than 50 ms "
                      "to fit the grid.")
+    if count := rhythm["shortened_notes"]:
+        items.append(f"{plural(count, 'note')} end{'s' * (count == 1)} early, because a staff "
+                     f"holds at most {MAX_VOICES} voices. --reduce writes a simpler score.")
     if piano:
         chords = defaultdict(list)
         for staff, events in parts["Piano"].items():

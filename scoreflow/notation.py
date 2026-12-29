@@ -11,10 +11,21 @@ from .hands import needs_two_staves, split_hands
 from .rhythm import infer_grid
 
 DIV = 24  # quarter note, supports 32nds and eighth-note triplets
+MAX_VOICES = 4  # on one staff. MuseScore 4 refuses files with more
 
 
 def assign_voices(events, reduce):
-    """Keep chords together and place overlapping releases on independent lines."""
+    """Keep chords together and place overlapping releases on independent lines.
+
+    Returns how many notes had to end early because a staff ran out of voices.
+    """
+    shortened = set()
+
+    def cut(chord, end):
+        shortened.update(id(e) for e in chord)
+        for e in chord:
+            e["end"] = end
+
     by_start = defaultdict(list)
     for event in events:
         by_start[event["start"]].append(event)
@@ -33,11 +44,23 @@ def assign_voices(events, reduce):
         releases = defaultdict(list)
         for e in group:
             releases[e["end"]].append(e)
+        while len(releases) > MAX_VOICES:
+            # Join the two closest releases of this chord.
+            ends = sorted(releases)
+            end, late = min(zip(ends, ends[1:]), key=lambda pair: pair[1] - pair[0])
+            cut(releases[late], end)
+            releases[end] += releases.pop(late)
+        sounding = sorted((line for line in active if line[0] > start), key=lambda line: line[0])
+        for line in sounding[:max(0, len(sounding) + len(releases) - MAX_VOICES)]:
+            # The line that would end first gives up its voice.
+            cut(line[1], start)
+            active[active.index(line)] = (start, line[1])
         for end, chord in sorted(releases.items(), key=lambda pair: -max(e["pitch"] for e in pair[1])):
             voice = next((i for i, (last, _) in enumerate(active) if last <= start), len(active))
             active[voice:voice+1] = [(end, chord)]
             for e in chord:
                 e["voice"] = voice + 1
+    return len(shortened)
 
 
 def find_triplets(positions):
@@ -180,9 +203,8 @@ def quantize(notes, args):
                      ids=[n["id"]], staff=staff, part=part)
         parts[part][staff].append(event)
         unique[key] = event
-    for staves in parts.values():
-        for events in staves.values():
-            assign_voices(events, args.reduce)
+    shortened = sum(assign_voices(events, args.reduce)
+                    for staves in parts.values() for events in staves.values())
     events = list(unique.values())
     count = math.ceil((max(e["end"] for e in events)-pickup) / bar)
     lengths = ([int(pickup)] if pickup else []) + [bar]*count
@@ -196,5 +218,6 @@ def quantize(notes, args):
         for length, a, b in zip(lengths, clock, clock[1:])])
     rhythm.update(bars=len(lengths), pitched_inputs=len(pitched),
                   merged_unisons=len(pitched)-len(events), reduced=args.reduce, moved_attacks=int(moved),
+                  shortened_notes=shortened,
                   drums_excluded=len(notes)-len(pitched))
     return parts, lengths, rhythm
