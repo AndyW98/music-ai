@@ -8,6 +8,14 @@ its local browser interface. The commands behind it are described in
 .\.venv\Scripts\python.exe -m scoreflow web
 ```
 
+Or double-click a launcher in the repository folder: **`scoreflow-web.bat`** on
+Windows, **`scoreflow-web.sh`** on macOS and Linux, or **`scoreflow-web.ps1`** in
+PowerShell (if scripts are blocked, run
+`powershell -ExecutionPolicy Bypass -File .\scoreflow-web.ps1`). Each one uses
+`.venv` when it exists, otherwise the Python on your PATH, and passes any extra
+arguments through. When run from a terminal, `scoreflow-web.sh --port 9000` and
+`scoreflow-web.bat --port 9000` work the same as the command above.
+
 Your browser opens the page. If it does not, use the link in the terminal. Press
 Ctrl+C there to stop the server, which also cancels unfinished work.
 
