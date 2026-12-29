@@ -1,9 +1,14 @@
 #!/usr/bin/env sh
-# Start the Scoreflow web interface. Extra arguments go to "python -m scoreflow web".
+# Set up the Scoreflow environment if needed and start the web interface.
+# Extra arguments go to "python -m scoreflow web".
 set -eu
 
 here=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 cd "$here"
+
+new_enough() {
+    "$1" -c "import sys; raise SystemExit(sys.version_info < (3, 12))" >/dev/null 2>&1
+}
 
 python=""
 for candidate in ".venv/bin/python" ".venv/Scripts/python.exe"; do
@@ -12,30 +17,55 @@ for candidate in ".venv/bin/python" ".venv/Scripts/python.exe"; do
         break
     fi
 done
-if [ -z "$python" ]; then
-    for candidate in python3 python; do
-        if command -v "$candidate" >/dev/null 2>&1; then
+
+if [ -n "$python" ]; then
+    if ! new_enough "$python"; then
+        echo "The environment in .venv uses Python older than 3.12." >&2
+        echo "Delete the .venv folder and run this again." >&2
+        exit 1
+    fi
+else
+    base=""
+    for candidate in python3.12 python3.13 python3.14 python3 python; do
+        if command -v "$candidate" >/dev/null 2>&1 && new_enough "$candidate"; then
+            base=$(command -v "$candidate")
+            break
+        fi
+    done
+    if [ -z "$base" ]; then
+        echo "Python 3.12 or later is needed. Install it from https://www.python.org/downloads/ and run this again." >&2
+        exit 1
+    fi
+
+    echo "Creating the environment in .venv ..."
+    if command -v uv >/dev/null 2>&1 && uv venv .venv --python "$base"; then
+        :
+    else
+        "$base" -m venv .venv
+    fi
+    for candidate in ".venv/bin/python" ".venv/Scripts/python.exe"; do
+        if [ -x "$candidate" ]; then
             python="$candidate"
             break
         fi
     done
-fi
-if [ -z "$python" ]; then
-    echo "Python 3.12 or later was not found. See docs/getting-started.md." >&2
-    exit 1
-fi
-
-if ! "$python" -c "import sys; raise SystemExit(sys.version_info < (3, 12))" >/dev/null 2>&1; then
-    echo "Python 3.12 or later is required, but $python is older or not working." >&2
-    exit 1
+    if [ -z "$python" ]; then
+        echo "The environment could not be created in .venv." >&2
+        exit 1
+    fi
 fi
 
 if ! "$python" -c "import scoreflow.web.server" >/dev/null 2>&1; then
-    echo "Scoreflow's dependencies are not installed for $python." >&2
-    echo "Create the environment first:" >&2
-    echo "  python3 -m venv .venv" >&2
-    echo "  .venv/bin/python -m pip install -r requirements.txt" >&2
-    exit 1
+    echo "Installing the requirements ..."
+    if command -v uv >/dev/null 2>&1; then
+        uv pip install --python "$python" -r requirements.txt
+    else
+        "$python" -m pip install -r requirements.txt
+    fi
+    if ! "$python" -c "import scoreflow.web.server" >/dev/null 2>&1; then
+        echo "The requirements could not be installed. Check your internet connection and run this again." >&2
+        exit 1
+    fi
 fi
 
 exec "$python" -m scoreflow web "$@"
