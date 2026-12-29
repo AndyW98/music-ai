@@ -9,14 +9,16 @@ Transcription needs the selected optional model provisioned locally.
 python -m scoreflow web
 ```
 
-This opens a local page that lists every run with its scores and files, and
-checks what this computer has ready. It cannot start a transcription or a score
-yet. Use the commands below for that. Press Ctrl+C to stop it.
+This opens a local page for the whole workflow: upload a recording, transcribe
+it, look at and listen to the notes, write scores and check accuracy. It runs the
+commands below, and lists runs made in the terminal too. Press Ctrl+C to stop it,
+which also cancels unfinished work. See the [guide](../docs/web-ui.md).
 
 The link holds an access token that changes on every start. The page opens files
 in `runs/`, `outputs/` and `work/uploads/`, plus any folder given with
 `--allow-dir`. Only this computer can reach it unless `--host` and
-`--allow-remote` are both given. `--port` and `--no-browser` are also available.
+`--allow-remote` are both given. Anyone with the link can start programs on this
+computer, so use those only on a trusted network. `--port` and `--no-browser` are also available.
 
 ## Audio to performance MIDI
 

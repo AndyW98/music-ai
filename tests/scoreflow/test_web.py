@@ -211,10 +211,13 @@ def test_download_keeps_unusual_name(client, tmp_path):
     (tmp_path / "runs").mkdir()
     name = "Prélude 1.pdf"
     (tmp_path / "runs" / name).write_bytes(b"%PDF-")
-    assert client.file(f"runs/{name}").getheader("Content-Disposition").startswith("inline")
+    shown = client.file(f"runs/{name}")
+    assert shown.getheader("Content-Disposition").startswith("inline")
     response = client.get(f"/api/file?path={quote('runs/' + name)}&download=1")
     assert response.getheader("Content-Disposition") == (
         "attachment; filename*=UTF-8''Pr%C3%A9lude%201.pdf")
+    # The score page shows the PDF in a frame, which this header would block.
+    assert "frame-ancestors" not in (shown.getheader("Content-Security-Policy") or "")
 
 
 # Discovery

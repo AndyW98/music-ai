@@ -437,7 +437,16 @@ the network.
 
 ## 10. Phases
 
-Phases 1 and 2 are implemented.
+All phases are implemented. The user guide is `docs/web-ui.md`. Where the build
+differs from the text above:
+
+- The sections are New transcription, Runs, Accuracy, Reports, Activity and
+  Setup. A run has a Notes and a Score view. Accuracy is a section of its own.
+- The interview asks what a recording contains only when one instrument is chosen.
+- CUDA stays selectable. The transcription reports it when it is not available.
+- The whole note list is sent at once and paged in the browser.
+- There is no setting for the output folder.
+- Not yet checked on Windows: cancelling a job and MuseScore 4.
 
 | Phase | Deliverable | Done when |
 |---|---|---|

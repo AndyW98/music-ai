@@ -57,7 +57,8 @@ class Runs:
         try:
             data = read_json(folder / "score.json")
             rhythm = data["rhythm"]
-            found |= {name: rhythm.get(name) for name in ("qpm", "meter", "key", "bars")}
+            found |= {name: rhythm.get(name) for name in
+                      ("qpm", "phase_s", "meter", "key", "pickup_q", "bars", "tempo_followed")}
             found |= dict(title=data.get("title"), review=data.get("review") or [])
         except (OSError, ValueError, KeyError, TypeError, AttributeError) as exc:
             found["error"] = f"score.json is missing or damaged ({exc})"

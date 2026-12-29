@@ -171,7 +171,11 @@ recording into performance events and then a readable score. It may import
 - `web` serves a local page (`scoreflow/web/`, standard library only, plan in
   `plans/web-ui.md`). It runs the CLI as subprocesses and never imports models.
   Every request needs the token cookie, and `Server.artifact` is the only way to
-  serve a user file. The page adds text as text nodes, never as HTML.
+  serve a user file. `POST` also needs the `X-SF-Token` header. The page adds text
+  as text nodes, never as HTML. `commands.py` turns forms into argv, `jobs.py`
+  runs and cancels them, `interview.py` maps answers to options, and `static/`
+  holds plain ES modules. When you add a CLI option, add it to `commands.py` and
+  its form. State is in `work/web/`. User guide: `docs/web-ui.md`.
 - `evaluate` and `benchmark` score performances, `compare-scores` written scores.
 - Tests in `tests/scoreflow/` run offline with stand-ins for models, MuseScore
   and Rubato. Never add a test that needs weights, a GPU or the network.

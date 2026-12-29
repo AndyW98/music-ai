@@ -1,0 +1,68 @@
+# Scoreflow in the browser
+
+Scoreflow turns a recording into notes and then into a score. This page covers
+its local browser interface. The commands behind it are described in
+[`scoreflow/README.md`](https://github.com/AndyW98/music-ai/blob/main/scoreflow/README.md).
+
+```powershell
+.\.venv\Scripts\python.exe -m scoreflow web
+```
+
+Your browser opens the page. If it does not, use the link in the terminal. Press
+Ctrl+C there to stop the server, which also cancels unfinished work.
+
+## From a recording to a score
+
+1. **Setup** shows which engines and tools are ready. Enter your models folder
+   here, and the Python of Rubato's environment if you use it. Nothing is
+   downloaded.
+2. **New transcription** takes a recording. You can choose an excerpt, and files
+   that cannot be read directly can be converted with FFmpeg. Answer the
+   questions about the instruments, or use the engine form to choose the engine
+   and separated stems yourself.
+3. **Activity** follows the work. You can leave the page while it runs, or cancel
+   it. Transcriptions run one at a time.
+4. The run's **Notes** show a piano roll, the parts and every note. "Listen to the
+   notes" plays them with simple tones. A Rubato run also offers Rubato's own
+   score, which is the better starting point for solo piano.
+5. The run's **Score** writes MusicXML, MIDI and a PDF. Read "Check by ear"
+   first. "Copy these estimates into the form" lets you correct the tempo, first
+   downbeat, meter or key and write another score. Earlier scores are kept.
+
+**Accuracy** compares results with notes or scores you know are right. **Runs**
+and **Reports** list everything made so far, including from the terminal.
+
+## Files
+
+| Folder | Holds |
+|---|---|
+| `runs/<name>/` | Transcriptions and their scores |
+| `outputs/` | Reports and test PDFs |
+| `work/uploads/` | Copies of the recordings and labels you uploaded |
+| `work/web/` | Settings, the answers for each run and the activity list |
+
+The page never changes or deletes a recording, a run or a report. Remove old
+uploads and runs yourself in the file manager.
+
+## Problems
+
+| What you see | What to do |
+|---|---|
+| The page says the link is not valid | The link changes on every start. Use the newest one from the terminal. |
+| A run has no finished transcription | It failed, was cancelled or the server stopped. Use "Try again", which needs a new name. |
+| The score is ready, but there is no PDF | MuseScore failed or was not found. Set its path in Setup, or open the MusicXML in your own program. |
+| An engine is not ready | Setup gives the reason. The engine must be installed for the Python that runs the server. Rubato has its own environment. |
+
+## Access
+
+Only your own computer can reach the page, and only with the link's token.
+`--allow-dir` lets it open files in one more folder. `--host` with
+`--allow-remote` opens it to other computers. Anyone with the link can then
+start programs on yours, because Setup accepts program paths, and the
+connection is not encrypted. Do that only on a network you trust.
+
+## What it cannot do
+
+It does not write lyrics, chord symbols, guitar tabs, drum notation or
+simplified arrangements, and it does not edit scores. Meters are limited to 2/4,
+3/4, 4/4 and 6/8.
