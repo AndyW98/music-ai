@@ -36,16 +36,16 @@ export function roll(rows, tracks, length, signal, onSeek) {
     c.font = "12px system-ui, sans-serif";
     c.lineWidth = 1;
     for (let pitch = Math.ceil(low / 12) * 12; pitch <= high; pitch += 12) {
-      c.strokeStyle = "#d3d9dc";
+      c.strokeStyle = "#c3ccdc";
       c.beginPath(); c.moveTo(0, top(pitch) + step); c.lineTo(width, top(pitch) + step); c.stroke();
       c.fillStyle = "#51606f";
       if (top(pitch) + step > 28) c.fillText(pitchName(pitch), 3, top(pitch) + step - 3);
     }
     const every = [1, 2, 5, 10, 30, 60, 120].find((s) => s * per > 70) || 300;
     for (let t = Math.ceil(from / every) * every; t < from + span(); t += every) {
-      c.strokeStyle = "#e4e8ea";
+      c.strokeStyle = "#dbe2ee";
       c.beginPath(); c.moveTo((t - from) * per, 0); c.lineTo((t - from) * per, HEIGHT); c.stroke();
-      c.fillStyle = "#51606f";
+      c.fillStyle = "#3f4c60";
       c.fillText(clock(t), (t - from) * per + 3, 12);
     }
     for (const [, track, a, b, pitch] of rows) {
@@ -55,7 +55,7 @@ export function roll(rows, tracks, length, signal, onSeek) {
       else c.fillRect((a - from) * per, top(pitch) + step * 0.1, Math.max(2, (b - a) * per - 1), Math.max(2, step * 0.8));
     }
     if (cursor !== null) {
-      c.strokeStyle = "#17263a";
+      c.strokeStyle = "#14213a";
       c.lineWidth = 2;
       c.beginPath(); c.moveTo((cursor - from) * per, 0); c.lineTo((cursor - from) * per, HEIGHT); c.stroke();
     }

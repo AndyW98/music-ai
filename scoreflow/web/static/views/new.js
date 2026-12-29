@@ -27,7 +27,7 @@ function waveform(info, state, changed) {
     info.peaks.forEach((value, i) => {
       const peak = 0.95 * value / loudest;
       const x = i / info.peaks.length;
-      c.fillStyle = x >= from && x <= to ? "#17263a" : "#b4bec4";
+      c.fillStyle = x >= from && x <= to ? "#ffffff" : "rgba(255, 255, 255, 0.4)";
       c.fillRect(x * width, height / 2 - peak * height / 2, Math.max(1, width / info.peaks.length - 0.5), Math.max(2, peak * height));
     });
   };
