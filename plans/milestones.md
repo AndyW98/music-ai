@@ -28,6 +28,16 @@ Six complete recordings produced twelve MIDI files. Each reopened with the expec
 4. Render PDF locally with MuseScore or optional Verovio. Keep XML and MIDI available if engraving fails. Review opening, dense and ending systems. Compare correction counts against direct MIDI import where available.
 5. Exercise all six saved performances. Require successful XML and MIDI round trips on supported fixtures, readable pages and a report of unresolved musical decisions. Keep machine validity and human playability separate. Measure variable tempo, tuplets and hand crossings as follow-up cases before generalizing.
 
+Notation measured alone, from exact performed notes of 17 piano excerpts, each played steadily and with a tempo drifting by about 9%. Values are means for eight excerpts used while tuning, then nine held out. "Before" had one tempo, bar lines from the first beat and a hand split at middle C.
+
+| Notation | Steady attacks F1 | Steady edits per 100 | Drifting attacks F1 | Drifting edits per 100 |
+|---|---:|---:|---:|---:|
+| Before | 0.97, 0.89 | 39, 40 | 0.51, 0.47 | 72, 72 |
+| MuseScore 3 direct MIDI import | 0.96, 0.87 | 38, 47 | 0.95, 0.80 | 38, 51 |
+| Now | 0.97, 0.98 | 28, 24 | 0.99, 0.90 | 27, 31 |
+
+Position in the bar is right for only 44-67% of notes, so bar lines remain the weakest estimate. Compound time is the other known gap. The held-out drop to 0.90 comes from one hymn whose meter is misread.
+
 ## 4. Evaluate source separation
 
 Start with supplied stems in a new run. Verify source ID, length, lag and summed-waveform correlation. Add optional Studio HTDemucs handoff using an explicit separation group. Compare direct inference, oracle stems and estimated stems over identical ranges. Count duplicates and cross-track leakage. Keep the direct route unless a class gains at least 0.03 absolute part-aware F1 with no increase in duplicates. Never combine both routes blindly.
@@ -51,7 +61,7 @@ First result, on eight 11-19 s excerpts from six works by Mozart, Joplin, Chopin
 
 Decision. Recommend Rubato's own score for solo piano, as an opt-in engine in its own environment. Keep the shared notation for everything else. Rubato took about 20 s per excerpt for both of its modes on four CPU cores. It failed on both versions of the Dichterliebe accompaniment, with 106 and 86 edits, so its scores still need review. These are published works, which Rubato may have seen in training, and the sound is synthetic. Edits are counted differences, not editing time. This is below the bar for changing a default, given under release checks. Transkun is not needed, because recovering the notes is not the limiting factor.
 
-The drifting results also show the main limit of the shared notation, which assumes one tempo. A tempo map is the most useful follow-up.
+The table predates tempo following. With it, the drifting rows of the shared notation become 0.81 attacks F1 and 84 edits from Basic Pitch, and 0.97 and 60 from Rubato's notes. The steady rows become 84 and 44 edits. Rubato's own score still needs the fewest edits.
 
 ## Release checks
 

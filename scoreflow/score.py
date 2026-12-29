@@ -6,6 +6,7 @@ import json
 from pathlib import Path
 import subprocess
 
+from .beats import read_beats
 from .engrave import export_pdf, find_musescore
 from .export import write_score
 from .notation import quantize
@@ -34,21 +35,21 @@ def next_folder(root):
         return folder
 
 
-def review_items(parts, rhythm, given, piano):
+def review_items(parts, rhythm, given, piano, tapped):
     """Decisions a musician should check, in plain words."""
     def plural(count, noun):
         return f"{count} {noun}{'s' * (count != 1)}"
     items = []
-    if not given["qpm"] and rhythm["tempo_rival"] > .8:
+    if not (given["qpm"] or rhythm["tempo_followed"]) and rhythm["tempo_rival"] > .8:
         items.append(f"Tempo {rhythm['tempo_candidates'][1]:g} BPM fits almost as well.")
     if not given["key"] and len(rhythm["key_candidates"]) > 1:
         items.append(f"Key could also be {' or '.join(rhythm['key_candidates'][1:])}.")
-    accents = rhythm["accent_contrast"]
-    if not given["meter"] and abs(accents["3/4"] - accents["4/4"] - .09) < .03:
+    repeats = rhythm["bar_repeats"]
+    if not given["meter"] and abs(repeats["3/4"] - repeats["4/4"] - .05) < .1:
         items.append("Meter is uncertain between 3/4 and 4/4.")
-    if not given["phase_s"]:
-        items.append("Bar lines are assumed to start at the first detected beat. If they fall on "
-                     "the wrong beat, pass --phase-s with the time of a true downbeat.")
+    if not (given["phase_s"] or given["pickup_q"] or tapped):
+        items.append("Bar lines are estimated from long and low notes. If they fall on the wrong "
+                     "beat, pass --phase-s with the time of a true downbeat.")
     if rhythm["moved_attacks"]:
         items.append(f"{plural(rhythm['moved_attacks'], 'attack')} moved more than 50 ms "
                      "to fit the grid.")
@@ -67,7 +68,11 @@ def report_lines(title, source, rhythm, given, review, pdf):
     grid = {1/3: "1/3", .125: "1/8", .25: "1/4", .5: "1/2", 1.: "1"}[rhythm["grid_q"]]
     mixed = "".join(f", with {name}s in {count} beat{'s' * (count != 1)}"
                     for name in ("sixteenth", "triplet") if (count := rhythm[f"{name}_beats"]))
-    choices = [("Tempo", f"{round(rhythm['qpm'], 2):g} BPM", given["qpm"]),
+    slow, fast = min(rhythm["bar_qpm"]), max(rhythm["bar_qpm"])
+    speed = f"{round(rhythm['qpm'], 2):g} BPM"
+    if rhythm["tempo_followed"]:
+        speed += f" on average, {slow:.0f} to {fast:.0f} by bar"
+    choices = [("Tempo", speed, given["qpm"]),
                ("First beat", f"{rhythm['phase_s']:.3f} s", given["phase_s"]),
                ("Meter", rhythm["meter"], given["meter"]),
                ("Key", rhythm["key"], given["key"]),
@@ -75,17 +80,19 @@ def report_lines(title, source, rhythm, given, review, pdf):
                ("Grid", f"{grid} quarter{mixed}", given["grid"])]
     rivals = ", ".join(f"{bpm:g}" for bpm in rhythm["tempo_candidates"]) or "none"
     checks = ["## Check by ear", "", *(f"- {item}" for item in review), ""] if review else []
+    followed = rhythm["tempo_followed"]
+    clock = (f"The score starts {rhythm['score_start_s']:.3f} s into the recording and follows its "
+             "tempo bar by bar." if followed else "Its times follow the constant score tempo.")
     return [f"# {title}", "", f"Source {source}. {rhythm['bars']} bars.", "",
             "| Setting | Value | Origin |", "|---|---|---|",
-            *(f"| {name} | {value} | {'Given' if fixed else 'Estimated'} |"
+            *(f"| {name} | {value} | {'Given' if fixed else 'Followed' if followed and name == 'Tempo' else 'Estimated'} |"
               for name, value, fixed in choices), "",
             f"Tempo candidates in BPM, strongest first: {rivals}.", "",
             f"- {rhythm['pitched_inputs']} pitched notes read",
             f"- {rhythm['merged_unisons']} merged with the same pitch and written attack",
             f"- {rhythm['drums_excluded']} percussion notes left out of the score",
             *([f"- {pdf}"] if pdf else []), "", *checks,
-            "Written notes link to performed note ids in events.csv, whose times follow the",
-            "constant score tempo."]
+            f"Written notes link to performed note ids in events.csv. {clock}"]
 
 
 def score_performance(args):
@@ -99,11 +106,13 @@ def score_performance(args):
     parts, lengths, rhythm = quantize(notes, args)
     title = args.title or args.performance.stem
     options = {name: getattr(args, name) for name in
-               ("qpm", "phase_s", "meter", "key", "pickup_q", "grid", "layout", "reduce")}
+               ("qpm", "phase_s", "meter", "key", "pickup_q", "grid", "layout", "reduce", "tempo")}
+    options["beats"] = args.beats.name if args.beats else None
     given = {name: value not in (None, "auto") for name, value in options.items()}
     folder = next_folder(args.output or args.performance.parent)
     xml = write_score(folder, title, parts, lengths, rhythm, piano)
-    review = review_items(parts, rhythm, given, piano)
+    review = review_items(
+        parts, rhythm, given, piano, tapped=bool(args.beats and read_beats(args.beats)[1] is not None))
     pdf, problem = None, None
     if executable:
         try:

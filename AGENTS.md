@@ -163,7 +163,8 @@ recording into performance events and then a readable score. It may import
 - `transcribe` → `runs/<name>/pass-001/performance.json` (never overwritten).
   Model imports stay inside the engine loaders. `rubato.py` runs an AGPL model
   as a subprocess from its own environment: never import, copy or bundle it.
-- `score` → `rhythm.infer_grid` → `notation.quantize` → `export.write_score`.
+- `score` → `rhythm.infer_grid` (with `beats.follow` for changing tempo) →
+  `hands.split_hands` → `notation.quantize` → `export.write_score`.
   Positions are integer ticks, 24 per quarter. Triplets are the only positions
   not divisible by 3, and `export` relies on that.
 - `stems.check_stems` must pass before any stem is transcribed.

@@ -1,7 +1,9 @@
 """MusicXML and MIDI from a shared quantized event list."""
 
-from collections import Counter, defaultdict
+from bisect import bisect_right
+from collections import defaultdict
 import csv
+from itertools import accumulate
 import statistics
 import xml.etree.ElementTree as ET
 
@@ -132,7 +134,17 @@ def write_score(folder, title, parts, lengths, rhythm, piano):
     listing = tag(root, "part-list")
     top, bottom = map(int, rhythm["meter"].split("/"))
     qpm = rhythm["qpm"]
-    midi = pretty_midi.PrettyMIDI(initial_tempo=qpm, resolution=960)
+    speeds = rhythm["bar_qpm"]
+    bar_ticks = list(accumulate(lengths, initial=0))
+    bar_times = list(accumulate((n * 60 / (DIV * v) for n, v in zip(lengths, speeds)), initial=0.))
+    def seconds(tick):
+        i = min(bisect_right(bar_ticks, tick), len(lengths)) - 1
+        return bar_times[i] + (tick - bar_ticks[i]) * 60 / (DIV * speeds[i])
+    midi = pretty_midi.PrettyMIDI(initial_tempo=speeds[0], resolution=960)
+    if rhythm["tempo_followed"]:
+        # pretty_midi reads tempo changes from files but has no public way to add them.
+        midi._tick_scales = [(tick * 960 // DIV, 60 / (v * 960)) for tick, v in zip(bar_ticks, speeds)]
+        midi._update_tick_to_time(bar_ticks[-1] * 960 // DIV + 1)
     midi.time_signature_changes.append(pretty_midi.TimeSignature(top, bottom, 0))
     rows = []
     for index, (name, staves) in enumerate(parts.items(), 1):
@@ -172,7 +184,9 @@ def write_score(folder, title, parts, lengths, rhythm, piano):
                     mark = tag(tag(direction, "direction-type"), "metronome")
                     tag(mark, "beat-unit", "quarter")
                     tag(mark, "per-minute", round(qpm, 2))
-                    tag(direction, "sound", tempo=str(qpm))
+                    tag(direction, "sound", tempo=str(speeds[0]))
+            elif index == 1 and rhythm["tempo_followed"]:
+                tag(measure, "sound", tempo=f"{speeds[bar]:.4f}")
             first = True
             for staff in range(1,staff_count+1):
                 groups = defaultdict(list)
@@ -182,7 +196,7 @@ def write_score(folder, title, parts, lengths, rhythm, piano):
                     voice = e["voice"] + (staff-1)*100
                     groups[voice].append(e)
                     if e["start"] >= origin:
-                        a, b = (e[k]*60/(DIV*qpm) for k in ("start", "end"))
+                        a, b = (seconds(e[k]) for k in ("start", "end"))
                         inst.notes.append(pretty_midi.Note(e["velocity"], e["pitch"], a, b))
                         rows.append(dict(time_s=a, duration_s=b-a, pitch=e["pitch"], bar=number,
                                          beat=1+(e["start"]-origin)*bottom/(4*DIV), part=name,

@@ -98,14 +98,21 @@ path of its `report.md`. The folder holds:
 
 - `score.musicxml` and `score.mid`, written from the same quantized notes
 - `events.csv`, which gives each written note its bar, beat, voice and the ids
-  of the performed notes behind it. Its times follow the constant score tempo
+  of the performed notes behind it. Its times follow the score's tempo
 - `score.json`, with the options, rhythm estimates and performance hash
+
+Tempo changes are followed when that clearly fits better than one steady tempo.
+The score, its MIDI and `events.csv` then change speed bar by bar, and the report
+says where the score starts in the recording. `--tempo steady` keeps one tempo
+and `--tempo follow` always tracks. You can also tap the beats yourself and pass
+`--beats beats.csv`, with a `time_s` column holding one quarter-note beat per row
+and an optional `downbeat` column of 0 and 1.
 
 Tempo, first beat, meter, key, pickup and grid are estimated unless given. The
 report marks which is which and lists other tempo candidates. Use `--phase-s`
 for the time in seconds of the first downbeat after any pickup, and `--pickup-q` for a
-pickup length in quarters. `--layout piano` puts notes from middle C up on the
-treble staff. `--reduce` keeps one voice per staff and shortens held notes.
+pickup length in quarters. `--layout piano` splits the hands at a pitch that
+moves with the music. `--reduce` keeps one voice per staff and shortens held notes.
 
 Add `--engrave pdf` for a `score.pdf` made by a local MuseScore. It is found on
 PATH or in its usual install folder. Pass `--musescore PATH` otherwise. The
@@ -118,8 +125,12 @@ The same list is `review` in `score.json`.
 
 Current limits:
 
-- One tempo is used for the whole piece.
-- Bar lines start at the first detected beat unless `--phase-s` is given.
+- Tempo following handles gradual changes of up to about 30% around the usual
+  speed. Sudden changes and long pauses need `--beats`.
+- Bar lines are estimated from long and low notes and are often on the wrong
+  beat. Check them first, and pass `--phase-s` with the time of a true downbeat.
+- 2/4 is written as 4/4, and compound time is often misread. Pass `--meter`, and
+  `--qpm` in quarters, when you know them.
 - The automatic grid picks eighths or sixteenths for the piece. It then adds
   sixteenths and eighth-note triplets beat by beat for each staff. A triplet beat needs attacks on both inner
   triplet positions, or a neighbouring triplet beat. Swing written as long and

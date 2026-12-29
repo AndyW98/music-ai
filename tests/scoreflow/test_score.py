@@ -142,9 +142,9 @@ def test_inferred_rhythm_is_recorded(score):
 
 
 @pytest.mark.parametrize("options, warned", [([], True), (["--phase-s", "0"], False)])
-def test_report_warns_when_bar_lines_are_assumed(score, options, warned):
+def test_report_warns_when_bar_lines_are_estimated(score, options, warned):
     report = (score(SCALE, "--qpm", "100", *options) / "report.md").read_text(encoding="utf-8")
-    assert ("Bar lines are assumed" in report) is warned
+    assert ("Bar lines are estimated" in report) is warned
 
 
 def test_given_rhythm_is_marked_as_given(score):
@@ -331,7 +331,7 @@ def test_review_counts_attacks_moved_far(score):
 
 
 def test_review_flags_wide_stretch_for_one_hand(score):
-    chord = [note(0, 4, 60), note(0, 4, 79)]
+    chord = [note(0, 4, p) for p in (36, 55, 72, 91)]  # each hand spans a twelfth
     assert "wider than a tenth" in review(score(chord, *FIXED, "--layout", "piano"))
     assert "wider than a tenth" not in review(score(chord, *FIXED))
 

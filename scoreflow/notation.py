@@ -2,9 +2,12 @@
 
 from collections import defaultdict
 from fractions import Fraction
+from itertools import accumulate
 import math
 import statistics
 
+from .beats import beat_at, read_beats, time_at
+from .hands import split_hands
 from .rhythm import infer_grid
 
 DIV = 24  # quarter note, supports 32nds and eighth-note triplets
@@ -72,22 +75,25 @@ def quantize(notes, args):
         if not (0 <= n["start_s"] < n["end_s"] < 86400 and 0 <= n["pitch"] <= 127
                 and 1 <= n["velocity"] <= 127):
             raise ValueError("Invalid note in performance")
-    rhythm = infer_grid(notes, args.qpm, args.phase_s, args.meter, args.key)
-    numerator, denominator = map(int, rhythm["meter"].split("/"))
-    bar = numerator * DIV * 4 // denominator
     try:
-        pickup = Fraction(args.pickup_q or 0) * DIV
+        lead = None if args.pickup_q is None else float(Fraction(args.pickup_q))
     except (ValueError, ZeroDivisionError) as exc:
         raise ValueError("Pickup must be a number of quarters such as 1 or 1/2") from exc
+    rhythm = infer_grid(notes, args.qpm, args.phase_s, args.meter, args.key, lead, args.tempo,
+                        read_beats(args.beats) if args.beats else None)
+    numerator, denominator = map(int, rhythm["meter"].split("/"))
+    bar = numerator * DIV * 4 // denominator
+    pickup = Fraction(args.pickup_q or 0) * DIV
     if pickup.denominator != 1 or not 0 <= pickup < bar:
         raise ValueError("Pickup must fit inside one measure")
     pitched = [n for n in notes if not n["is_drum"]]
     period = 60 / rhythm["qpm"]
     def ticks(seconds):
-        return (seconds - rhythm["phase_s"]) * DIV / period
+        return float(beat_at(seconds, rhythm["beat_times"]) + rhythm["first_beat"]) * DIV
+    hands = dict(zip(map(id, pitched), split_hands(pitched))) if args.layout == "piano" else {}
     def place(n):
         if args.layout == "piano":
-            return "Piano", 2 if round(n["pitch"]) < 60 else 1
+            return "Piano", hands[id(n)]
         return f"{n['part'].title()} {n['track']+1}", 1
     everywhere = args.grid == "1/3"
     if everywhere and rhythm["meter"] == "6/8":
@@ -176,6 +182,12 @@ def quantize(notes, args):
     lengths = ([int(pickup)] if pickup else []) + [bar]*count
     if len(lengths) > 5000:
         raise ValueError("Too many bars. Check time units")
+    # The written tempo changes at bar lines, so the score lasts as long as the performance.
+    edges = [edge - int(pickup) for edge in accumulate(lengths, initial=0)]
+    clock = [float(time_at(edge / DIV - rhythm["first_beat"], rhythm["beat_times"])) for edge in edges]
+    rhythm.update(score_start_s=clock[0], bar_qpm=[
+        60 * length / DIV / (b - a) if rhythm["tempo_followed"] else rhythm["qpm"]
+        for length, a, b in zip(lengths, clock, clock[1:])])
     rhythm.update(bars=len(lengths), pitched_inputs=len(pitched),
                   merged_unisons=len(pitched)-len(events), reduced=args.reduce, moved_attacks=int(moved),
                   drums_excluded=len(notes)-len(pitched))

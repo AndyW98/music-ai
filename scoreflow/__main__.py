@@ -45,6 +45,10 @@ def main(argv=None):
     score = commands.add_parser("score", help="Write MusicXML and MIDI from a performance JSON file")
     score.add_argument("performance", type=Path)
     score.add_argument("--qpm", type=float, help="Quarter notes per minute")
+    score.add_argument("--tempo", choices=["auto", "steady", "follow"], default="auto",
+                       help="follow tracks tempo changes. auto does so only when it fits clearly better")
+    score.add_argument("--beats", type=Path,
+                       help="CSV of quarter-note beats (time_s, optional downbeat 0 or 1)")
     score.add_argument("--phase-s", type=float,
                        help="Time in seconds of the first beat of the first full bar")
     score.add_argument("--meter", choices=["2/4", "3/4", "4/4", "6/8"])
