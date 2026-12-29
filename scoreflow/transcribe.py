@@ -6,7 +6,9 @@ import json
 import os
 from pathlib import Path
 import re
+import shutil
 import sys
+import tempfile
 import time
 
 import pretty_midi
@@ -15,6 +17,7 @@ import soundfile as sf
 from . import rubato
 from .doctor import inspect_device
 from .stems import check_stems, find_stems, find_studio_group
+from .studio import KEY, Studio
 
 
 def digest(path):
@@ -161,7 +164,20 @@ def each_stem(infer, stems):
     return combined
 
 
+def named(infer, name):
+    """Give the only part of a recording the name of its instrument."""
+    def renamed(audio):
+        tracks, info = infer(audio)
+        return ([(name, *tracks[0][1:])] if len(tracks) == 1 else tracks), info
+    return renamed
+
+
 def transcribe_audio(args):
+    with tempfile.TemporaryDirectory(prefix="scoreflow-", ignore_cleanup_errors=True) as spare:
+        return transcribe_in(args, Path(spare))
+
+
+def transcribe_in(args, spare):
     if not re.fullmatch(r"[A-Za-z0-9_-][A-Za-z0-9_.-]*", args.run) or args.run.endswith("."):
         raise ValueError("Use a simple run name without path separators")
     root = Path("runs") / args.run
@@ -180,19 +196,40 @@ def transcribe_audio(args):
         raise ValueError("rubato reads solo piano. Use --separation none")
     if args.stems_dir is not None and args.separation != "stems":
         raise ValueError("--stems-dir requires --separation stems")
+    if args.studio_model and args.separation != "studio":
+        raise ValueError("--studio-model requires --separation studio")
+    if args.studio_model and args.studio_group:
+        raise ValueError("Use --studio-model or --studio-group, not both")
+    keep = [name.strip().lower() for name in (args.keep_stems or "").split(",") if name.strip()]
+    if keep and args.separation == "none":
+        raise ValueError("--keep-stems requires separated stems")
+    cropped = bool(start_frame) or stop_frame != source.frames
     if args.separation != "none":
-        if args.separation == "studio":
+        if args.studio_model:
+            # Studio only gets the chosen excerpt, so its stems start at zero.
+            sent = cut(args.audio, spare / "excerpt.wav", args.start_s, end) if cropped else args.audio
+            (spare / "stems").mkdir()
+            stems, group = Studio(args.studio_url, os.environ.get(KEY)).separate(
+                sent, args.studio_model, spare / "stems")
+        elif args.separation == "studio":
             stems = find_studio_group(args.studio_dir, args.studio_group)
         elif args.stems_dir is None:
             raise ValueError("--separation stems requires --stems-dir")
         else:
             stems = find_stems(args.stems_dir)
-        separation = check_stems(args.audio, stems, args.start_s, end)
-        if args.separation == "studio":
+        if args.studio_model:
+            separation = check_stems(sent, stems, 0, sf.info(sent).duration)
+            separation |= {"studio_group": group, "studio_model": args.studio_model}
+        else:
+            separation = check_stems(args.audio, stems, args.start_s, end)
+        if args.studio_group and args.separation == "studio":
             separation["studio_group"] = args.studio_group
         separation["sha256"] = {name: digest(path) for name, path in stems.items()}
         # Basic Pitch has no percussion output and hears pitches in drum hits.
-        skipped = [n for n in stems if args.engine == "basic-pitch" and n.lower() == "drums"]
+        if missing := [k for k in keep if k not in [n.lower() for n in stems]]:
+            raise ValueError(f"No stem named {', '.join(missing)}. There are {', '.join(stems)}")
+        skipped = [n for n in stems if args.engine == "basic-pitch" and n.lower() == "drums"
+                   or keep and n.lower() not in keep]
         separation["skipped"] = skipped
         stems = {name: path for name, path in stems.items() if name not in skipped}
         if not stems:
@@ -211,17 +248,25 @@ def transcribe_audio(args):
         metadata["separation"] = separation
     root.mkdir(parents=True, exist_ok=False)
     audio = args.audio
-    if start_frame or stop_frame != source.frames:
+    if args.studio_model:
+        shutil.copytree(spare / "stems", root / "stems")
+        stems = {name: root / "stems" / path.name for name, path in stems.items()}
+    if cropped:
         audio = root / "excerpt.wav"
         cut(args.audio, audio, args.start_s, end)
-        if stems:
+        if stems and not args.studio_model:
             (root / "stems").mkdir()
             stems = {name: cut(path, root / "stems" / f"{name}.wav", args.start_s, end)
                      for name, path in stems.items()}
     folder = root / "pass-001"
+
+    def wrap(infer):
+        if stems:
+            return each_stem(infer, stems)
+        return named(infer, args.part_name) if args.part_name else infer
+
     try:
-        return run(audio, folder, each_stem(infer, stems) if stems else infer,
-                   args.engine, metadata)
+        return run(audio, folder, wrap(infer), args.engine, metadata)
     except RuntimeError as exc:
         if args.device != "auto" or metadata["device"] != "cuda" or folder.exists():
             raise
@@ -232,4 +277,4 @@ def transcribe_audio(args):
     metadata.update(original=original, fallback_reason=reason, load_s=time.perf_counter() - started)
     if separation:
         metadata["separation"] = separation
-    return run(audio, folder, each_stem(infer, stems) if stems else infer, args.engine, metadata)
+    return run(audio, folder, wrap(infer), args.engine, metadata)

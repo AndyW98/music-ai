@@ -2,9 +2,13 @@
 
 import argparse
 import json
+import os
 from pathlib import Path
 import subprocess
 import sys
+
+STUDIO_URL = ("Address of Unsloth Studio (default http://127.0.0.1:8888). "
+              "Its API key is read from UNSLOTH_API_KEY")
 
 
 def main(argv=None):
@@ -36,10 +40,18 @@ def main(argv=None):
     transcribe.add_argument("--separation", choices=["none", "stems", "studio"], default="none",
                             help="stems transcribes each file in --stems-dir on its own")
     transcribe.add_argument("--stems-dir", type=Path, help="Folder of stems that sum to the audio")
+    transcribe.add_argument("--studio-model",
+                            help="Let a running Unsloth Studio separate the audio with this model")
+    transcribe.add_argument("--studio-url", help=STUDIO_URL)
     transcribe.add_argument("--studio-dir", type=Path, help="Unsloth Studio folder")
-    transcribe.add_argument("--studio-group", help="Group id of one Studio separation")
+    transcribe.add_argument("--studio-group", help="Group id of one earlier Studio separation")
+    transcribe.add_argument("--keep-stems", metavar="NAMES",
+                            help="Transcribe only these stems, such as vocals or vocals,bass")
+    transcribe.add_argument("--part-name", help="Name of the part when the engine writes only one")
     transcribe.add_argument("--start-s", type=float, default=0.)
     transcribe.add_argument("--end-s", type=float)
+    studio = commands.add_parser("studio", help="List the separation models of Unsloth Studio")
+    studio.add_argument("--studio-url", help=STUDIO_URL)
     benchmark = commands.add_parser("benchmark", help="Compare two performance JSON files")
     benchmark.add_argument("first", type=Path)
     benchmark.add_argument("second", type=Path)
@@ -91,6 +103,11 @@ def main(argv=None):
             from .web.server import serve
             return serve(args.host, args.port, not args.no_browser, args.allow_dir,
                          args.allow_remote)
+        if args.command == "studio":
+            from .studio import KEY, describe
+            found = describe(args.studio_url, os.environ.get(KEY))
+            print(json.dumps(found, indent=2))
+            return 0 if found["ready"] else 2
         if args.command == "engrave":
             from .engrave import engrave_score
             print(engrave_score(args.score, args.musescore, args.output, args.engrave_timeout))

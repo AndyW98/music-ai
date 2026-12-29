@@ -76,7 +76,21 @@ tracks. Real unisons count too, and an engine with a single track always scores
 comparable when both runs name their parts like the labels. The direct route
 stays the default.
 
-For a separation made by Unsloth Studio, use `--separation studio
+A running Unsloth Studio can separate the recording as part of the run. Set
+`UNSLOTH_API_KEY` to a full-access key from its settings, then:
+
+```powershell
+python -m scoreflow studio
+python -m scoreflow transcribe song.wav --run song --engine basic-pitch --separation studio --studio-model audio-cpp/audio.cpp-gguf/HTDemucs-GGUF --keep-stems vocals
+```
+
+`studio` lists the separation models. `--studio-url` changes the address.
+`--keep-stems` transcribes only the named stems and works with every kind of
+separation. The model must already be downloaded in Studio, and loading it may
+unload another. The stems are saved in `runs/<name>/stems/`. For one instrument
+without separation, `--part-name Vocals` names the part.
+
+For an earlier separation made in Unsloth Studio, use `--separation studio
 --studio-group ID` in place of `--stems-dir`. Register the recording and run the
 separation as the [skill describes](../.agents/skills/dorico-audio-transcription/references/separation.md).
 Scoreflow never picks the newest group on its own. Leave the id out to list the

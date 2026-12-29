@@ -286,7 +286,8 @@ A "Use the engine form instead" link exposes the raw form from the original
 draft of this plan: run name, engine (`dettato` default, `basic-pitch`,
 `rubato`), device (`auto`/`cpu`/`cuda`, cuda greyed out when doctor says it is
 unavailable), separation (`none`/`stems`/`studio` with `--stems-dir`,
-`--studio-dir`, `--studio-group`), models dir, start/end. Incompatible
+`--studio-dir`, `--studio-group`, and since added `--studio-model` for a
+separation by a running Studio), models dir, start/end. Incompatible
 combinations stay disabled and explained (`rubato` requires
 `separation none`; `--stems-dir` requires `separation stems`).
 

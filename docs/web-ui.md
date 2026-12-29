@@ -29,7 +29,8 @@ Ctrl+C there to stop the server, which also cancels unfinished work.
 2. **New transcription** takes a recording. You can choose an excerpt, and files
    that cannot be read directly can be converted with FFmpeg. Answer the
    questions about the instruments, or use the engine form to choose the engine
-   and separated stems yourself.
+   and separated stems yourself. For a mix, you can have Unsloth Studio separate
+   the instruments first, as described below.
 3. **Activity** follows the work. You can leave the page while it runs, or cancel
    it. Transcriptions run one at a time.
 4. The run's **Notes** show a piano roll, the parts and every note. "Listen to the
@@ -41,6 +42,30 @@ Ctrl+C there to stop the server, which also cancels unfinished work.
 
 **Accuracy** compares results with notes or scores you know are right. **Runs**
 and **Reports** list everything made so far, including from the terminal.
+
+## Vocals and other parts of a mix
+
+Without separation, the singing in a mix may not get a part of its own. If you
+have [Unsloth Studio](https://github.com/unslothai/unsloth), the page can use it
+to split the recording into vocals, bass, drums and other instruments first.
+
+1. In Studio, download a separation model, such as HTDemucs, on the Audio page.
+   Under Settings, API, make a key with full access.
+2. In **Setup**, paste the key. Change the address only if Studio does not run at
+   `http://127.0.0.1:8888`. Setup then lists Studio's separation models.
+3. In **New transcription**, answer "Separate the instruments first?" with yes and
+   pick the model. For vocals, bass, piano and acoustic guitar you can keep only
+   that part. Piano and guitar need a model that gives them their own stem.
+
+Scoreflow loads the model in Studio, which may unload the one Studio has loaded.
+It sends the recording, or only your excerpt, to the address in Setup, checks that
+the stems add up to it, and keeps them in the run's `stems` folder. Studio keeps
+copies in its own history and separates at most 10 minutes at a time. Only
+Studio's separation models are offered: none of its models writes music as notes,
+so an engine in Scoreflow still does that.
+
+The key is saved unencrypted in `work/web/settings.json`. The page never shows it
+again. "Forget the key" removes it from there.
 
 ## Files
 
@@ -61,6 +86,8 @@ uploads and runs yourself in the file manager.
 | The page says the link is not valid | The link changes on every start. Use the newest one from the terminal. |
 | A run has no finished transcription | It failed, was cancelled or the server stopped. Use "Try again", which needs a new name. |
 | The score is ready, but there is no PDF | MuseScore failed or was not found. Set its path in Setup, or open the MusicXML in your own program. |
+| Unsloth Studio is not answering | Start Studio, then compare its address with the one in Setup. |
+| The stems do not add up to the recording | The model changed the sound or left something out. Choose another model. |
 | An engine is not ready | Setup gives the reason. The engine must be installed for the Python that runs the server. Rubato has its own environment. |
 
 ## Access

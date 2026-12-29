@@ -168,6 +168,10 @@ recording into performance events and then a readable score. It may import
   Positions are integer ticks, 24 per quarter. Triplets are the only positions
   not divisible by 3, and `export` relies on that.
 - `stems.check_stems` must pass before any stem is transcribed.
+- `studio.py` asks a running Unsloth Studio to separate a recording
+  (`--separation studio --studio-model ID`). Use only its HTTP API: Studio is AGPL,
+  so never copy its code. The API key travels only in `UNSLOTH_API_KEY`, never in
+  argv, job lists, logs or replies. `tests/scoreflow/fake_studio.py` stands in for it.
 - `web` serves a local page (`scoreflow/web/`, standard library only, plan in
   `plans/web-ui.md`). It runs the CLI as subprocesses and never imports models.
   Every request needs the token cookie, and `Server.artifact` is the only way to

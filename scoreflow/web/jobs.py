@@ -4,13 +4,14 @@ from collections import deque
 import os
 from pathlib import Path
 import queue
-import secrets
+from secrets import token_hex
 import signal
 import subprocess
 import sys
 import threading
 import time
 
+from ..studio import READY, SAY
 from .store import Store
 
 KEEP_JOBS, KEEP_LINES = 100, 300
@@ -46,9 +47,10 @@ def stop_process(process):
 
 
 class Job:
-    def __init__(self, kind, argv, run=None, form=None, target=None):
-        self.id, self.kind, self.argv = secrets.token_hex(6), kind, argv
+    def __init__(self, kind, argv, run=None, form=None, target=None, secrets=None):
+        self.id, self.kind, self.argv = token_hex(6), kind, argv
         self.run, self.form, self.target = run, form, target
+        self.secrets = secrets or {}  # environment variables, never saved or shown
         self.state, self.created = "queued", time.time()
         self.started = self.ended = self.exit = self.path = self.warning = self.error = None
         self.process, self.cancelled = None, False
@@ -111,7 +113,9 @@ class Jobs:
         if job.kind == "transcribe" and job.state == "running":
             # The run folder appears once the model is loaded.
             ready = (self.root / "runs" / job.run).is_dir()
-            found["stage"] = "transcribing" if ready else "loading"
+            last = next(reversed(found["log"]), "")
+            found["stage"] = ("transcribing" if ready else "separating"
+                              if last.startswith(SAY) and last != READY else "loading")
         return found
 
     def work(self, lane):
@@ -130,7 +134,7 @@ class Jobs:
             options = ({"creationflags": subprocess.CREATE_NEW_PROCESS_GROUP} if os.name == "nt"
                        else {"start_new_session": True})
             job.process = subprocess.Popen(
-                [str(a) for a in job.argv], cwd=self.root, env=command_environment(),
+                [str(a) for a in job.argv], cwd=self.root, env=command_environment() | job.secrets,
                 stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                 text=True, encoding="utf-8", errors="replace", **options)
             job.state, job.started = "running", time.time()
@@ -173,7 +177,8 @@ class Jobs:
                 job.state, job.warning = "done", errors[-1] if errors else "The PDF failed."
             else:
                 job.state = "failed"
-                job.error = "\n".join(errors[-3:]) or f"The command stopped with code {code}."
+                job.error = "\n".join(
+                    [e for e in errors if not e.startswith(SAY)][-3:]) or f"The command stopped with code {code}."
             if job.target and job.state != "done":
                 # A half-made copy would look like a usable upload.
                 target, job.path = self.root / job.target, None

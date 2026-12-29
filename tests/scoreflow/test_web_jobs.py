@@ -17,6 +17,7 @@ import soundfile as sf
 from scoreflow.rhythm import KEYS
 from scoreflow.web import server as web
 from scoreflow.web.interview import METERS, catalogue, plan
+from tests.scoreflow.fake_studio import DEMUCS, KEY, ROFORMER, running
 from tests.scoreflow.test_web import Client, plant
 
 # The real command line around engines that need no models. The run name picks the behaviour.
@@ -408,3 +409,84 @@ def test_stopped_conversion_leaves_no_half_file(page, audio, tmp_path, monkeypat
     page.post(f"/api/jobs/{job}/cancel")
     assert page.wait(job)["state"] == "cancelled"
     assert [f["path"] for f in page.json("/api/uploads")["files"]] == [audio]
+
+
+# Unsloth Studio
+
+@pytest.fixture
+def studio(page):
+    with running() as server:
+        page.post("/api/settings", {"studio_url": server.url, "studio_key": KEY})
+        yield server
+
+
+def test_studio_key_never_comes_back(page, studio, audio, tmp_path):
+    settings = page.json("/api/settings")
+    assert settings["studio_key_saved"] is True and settings["studio_url"] == studio.url
+    job = page.wait(page.start("transcribe", audio=audio, run="song", engine="basic-pitch",
+                               separation="studio", studio_model=DEMUCS, keep_stems="vocals"))
+    assert job["state"] == "done", job
+    for path in ("/api/settings", "/api/state", "/api/studio", "/api/jobs", "/api/runs"):
+        assert KEY.encode() not in page.get(path).body
+    assert KEY not in (tmp_path / "work/web/jobs.json").read_text()
+    if os.name != "nt":
+        assert (tmp_path / "work/web/settings.json").stat().st_mode & 0o077 == 0
+    # Saving other settings keeps the key, and an empty key forgets it.
+    assert page.post("/api/settings", {"device": "cpu"}).data["studio_key_saved"] is True
+    assert KEY.encode() not in page.post("/api/settings", {"device": "cpu"}).body
+    assert page.post("/api/settings", {"studio_key": ""}).data["studio_key_saved"] is False
+    assert "API key" in page.json("/api/studio")["reason"]
+
+
+def test_page_lists_studio_models(page, studio):
+    found = page.json("/api/studio")
+    assert found["ready"] and [m["id"] for m in found["models"]] == [DEMUCS, ROFORMER]
+    page.post("/api/settings", {"studio_url": "http://127.0.0.1:9"})
+    found = page.json("/api/studio")
+    assert not found["ready"] and "not answering" in found["reason"]
+    assert page.post("/api/settings", {"studio_url": "file:///x"}).status == 400
+    assert page.post("/api/settings", {"studio_key": "a\nb"}).status == 400
+
+
+def test_studio_stage_and_cancel(page, studio, audio, tmp_path):
+    studio.hold = threading.Event()
+    job = page.start("transcribe", audio=audio, run="song", engine="basic-pitch",
+                     separation="studio", studio_model=DEMUCS)
+    for _ in range(1000):
+        if studio.called("/audio/run"):
+            break
+        time.sleep(.02)
+    assert page.json(f"/api/jobs/{job}")["stage"] == "separating"
+    page.post(f"/api/jobs/{job}/cancel")
+    assert page.wait(job)["state"] == "cancelled" and not (tmp_path / "runs/song").exists()
+    studio.hold.set()
+
+
+def test_studio_error_leaves_out_the_progress(page, studio, audio):
+    studio.load_error = "Not enough GPU memory"
+    job = page.wait(page.start("transcribe", audio=audio, run="song", engine="basic-pitch",
+                               separation="studio", studio_model=DEMUCS))
+    assert job["state"] == "failed" and "Not enough GPU memory" in job["error"]
+    assert "Loading" not in job["error"]
+
+
+def test_vocals_from_a_mix_can_be_separated():
+    ask = {"instrument": "vocals", "contains": "many", "present": "yes"}
+    found = plan(ask, READY)
+    assert found["separation"] == "none" and "separate" in " ".join(found["notes"]).lower()
+    found = plan(ask | {"separate": "studio", "studio_model": DEMUCS, "keep": "only"}, READY)
+    assert (found["separation"], found["studio_model"], found["keep_stems"]) == (
+        "studio", DEMUCS, "vocals")
+    found = plan(ask | {"separate": "studio", "studio_model": DEMUCS}, READY)
+    assert not found["keep_stems"]
+    found = plan({"instrument": "piano-vocals", "separate": "studio", "studio_model": DEMUCS}, READY)
+    assert found["separation"] == "studio"
+    with pytest.raises(ValueError, match="model"):
+        plan(ask | {"separate": "studio"}, READY)
+
+
+def test_solo_recording_is_named_and_never_separated():
+    ask = {"instrument": "vocals", "contains": "one", "separate": "studio", "studio_model": "x"}
+    found = plan(ask, {"basic-pitch": True})
+    assert found["separation"] == "none" and found["part_name"] == "Vocals"
+    assert not plan(ask, READY)["part_name"]

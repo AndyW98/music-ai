@@ -61,6 +61,32 @@ export async function newView({ query, signal }) {
     }
   }
   const save = () => { if (!signal.aborted) sessionStorage.setItem(KEEP, JSON.stringify(state)); };
+  // Studio can take seconds to answer, so ask only when someone wants it, and once.
+  let studio = null, asking = null;
+  function askStudio(again) {
+    if (again) studio = asking = null;
+    asking ||= api("/api/studio").catch((error) => ({ ready: false, reason: error.message, models: [] }))
+      .then((found) => { studio = found; if (!signal.aborted && info) showChoices(); });
+  }
+  /** Pick a model of a running Studio. Models that are not downloaded stay visible. */
+  function studioModel(value, onPick) {
+    if (!studio) { askStudio(); return el("p", { role: "status" }, "Asking Unsloth Studio for its models."); }
+    if (!studio.ready) {
+      return el("div", {}, fault(studio.reason), el("div", { class: "row" },
+        el("button", { type: "button", class: "quiet", onclick: () => { askStudio(true); showChoices(); } }, "Ask again"),
+        el("a", { href: "#/setup" }, "Open Setup")));
+    }
+    const usable = studio.models.filter((m) => m.downloaded);
+    if (!usable.some((m) => m.id === value)) {
+      value = (usable.find((m) => m.id === studio.loaded) || usable.find((m) => /htdemucs/i.test(m.id)) || usable[0]).id;
+      onPick(value);
+    }
+    const node = select("studio_model", studio.models.map((m) =>
+      [m.id, m.downloaded ? m.name : `${m.name} (download it in Studio first)`, !m.downloaded]), value);
+    node.addEventListener("change", () => onPick(node.value));
+    return field("Studio model", node, studio.loaded && studio.loaded !== value
+      ? `Studio has ${studio.loaded} loaded now and may unload it.` : null);
+  }
   const recording = el("section", {}), choices = el("section", {}), review = el("section", {});
   let info = null, asked = 0;
 
@@ -155,7 +181,7 @@ export async function newView({ query, signal }) {
     const a = state.answers;
     const pick = (name) => (value) => {
       a[name] = value;
-      if (name === "instrument") { delete a.contains; delete a.present; }
+      if (name === "instrument") { delete a.contains; delete a.present; delete a.keep; }
       if (name === "contains") delete a.present;
       save(); showChoices();
       choices.querySelector(`input[name="${name}"]:checked`)?.focus();
@@ -168,6 +194,19 @@ export async function newView({ query, signal }) {
     if (solo) list.push(question("What does your recording contain?", "contains", catalogue.contains, a.contains, pick("contains")));
     if (solo && a.contains && a.contains !== "one") {
       list.push(question(`Is ${chosen.name.toLowerCase()} one of the instruments in this recording?`, "present", catalogue.present, a.present, pick("present")));
+    }
+    if (answered() && a.contains !== "one") {
+      list.push(question("Separate the instruments first?", "separate", [
+        { id: "no", name: "No, use the full mix" },
+        { id: "studio", name: "Yes, with Unsloth Studio. Each instrument group gets its own part" }],
+      a.separate || "no", pick("separate")));
+      if (a.separate === "studio") {
+        list.push(studioModel(a.studio_model, (id) => { a.studio_model = id; save(); showReview(); }));
+        if (catalogue.stems[a.instrument]) {
+          list.push(question("Which parts do you want?", "keep", [{ id: "all", name: "Every part" },
+            { id: "only", name: `Only ${chosen.name.toLowerCase()}` }], a.keep || "all", pick("keep")));
+        }
+      }
     }
     list.push(el("p", { class: "facts" },
       "Scoreflow writes no lyrics, chord symbols, tabs, fingerings, drum notation or simplified arrangements."));
@@ -197,13 +236,18 @@ export async function newView({ query, signal }) {
       ["rubato", "Rubato, solo piano"]].map(([v, t]) => [v, ready(v) ? t : `${t} (not set up)`]), f.engine || "dettato");
     const solo = engine.value === "rubato";
     const separation = select("separation", [["none", "None, use the full mix"], ["stems", "A folder of stems", solo],
-      ["studio", "An Unsloth Studio separation", solo]], solo ? "none" : f.separation || "none");
+      ["studio", "Separate now with Unsloth Studio", solo], ["earlier", "An earlier Unsloth Studio separation", solo]],
+    solo ? "none" : f.separation === "studio" && f.studio_group ? "earlier" : f.separation || "none");
+    const model = separation.value === "studio" ? studioModel(f.studio_model, (id) => { state.form.studio_model = id; }) : null;
     const form = el("form", { onsubmit: (event) => event.preventDefault() },
       field("Engine", engine, server.engines[engine.value].reason),
       field("Device", select("device", [["auto", "Automatic"], ["cpu", "CPU"], ["cuda", "GPU (CUDA)"]], f.device || "auto")),
       field("Separated stems", separation, solo ? "Rubato reads solo piano only." : null),
       separation.value === "stems" ? field("Stems folder", el("input", { name: "stems_dir", value: f.stems_dir || "" })) : null,
-      separation.value === "studio" ? field("Studio group id", el("input", { name: "studio_group", value: f.studio_group || "" })) : null);
+      model,
+      separation.value === "earlier" ? field("Studio group id", el("input", { name: "studio_group", value: f.studio_group || "" })) : null,
+      separation.value !== "none" ? field("Only these stems", el("input", { name: "keep_stems", value: f.keep_stems || "",
+        autocomplete: "off" }), "Leave empty for all. Otherwise names such as vocals or vocals,bass.") : null);
     form.addEventListener("input", () => { state.form = formData(form); save(); showReview(); });
     for (const control of [engine, separation]) control.addEventListener("change", () => {
       state.form = formData(form); save(); showChoices();
@@ -214,15 +258,18 @@ export async function newView({ query, signal }) {
 
   async function request() {
     const base = { audio: state.audio, run: state.name, start_s: state.start_s, end_s: state.end_s };
-    if (state.engineForm) return { body: { ...base, ...state.form }, notes: [], ready: server.engines[state.form.engine]?.ready };
+    if (state.engineForm) return { body: { ...base, ...state.form,
+      separation: state.form.separation === "earlier" ? "studio" : state.form.separation }, notes: [], ready: server.engines[state.form.engine]?.ready };
     const found = await post("/api/interview", state.answers);
-    return { body: { ...base, engine: found.engine, score: found.score, words: found.words, answers: state.answers },
+    return { body: { ...base, engine: found.engine, score: found.score, words: found.words, answers: state.answers,
+      separation: found.separation, studio_model: found.studio_model, keep_stems: found.keep_stems, part_name: found.part_name },
       notes: found.notes, ready: found.ready };
   }
 
   async function showReview() {
     const mine = ++asked;
-    if (!info?.duration_s || (!state.engineForm && !answered())) { review.replaceChildren(); return; }
+    const waiting = state.engineForm ? state.form.separation === "studio" : state.answers.separate === "studio" && state.answers.contains !== "one";
+    if (!info?.duration_s || (!state.engineForm && !answered()) || (waiting && !studio?.ready)) { review.replaceChildren(); return; }
     let found, command, problem;
     try {
       found = await request();
@@ -253,7 +300,9 @@ export async function newView({ query, signal }) {
       problem ? fault(problem) : null,
       command ? el("details", {}, el("summary", {}, "Show the command"), el("pre", {}, command)) : null,
       el("p", {}, button), place,
-      el("p", { class: "facts" }, "The recording stays on this computer.")].filter(Boolean);
+      el("p", { class: "facts" }, found?.body.studio_model
+        ? `The recording is sent to Unsloth Studio at ${studio.url}. Studio keeps the separated parts in its history.`
+        : "The recording stays on this computer.")].filter(Boolean);
     if (typing && review.contains(name)) review.querySelector(".below").replaceChildren(...below);
     else review.replaceChildren(el("h2", {}, "Ready to transcribe"), field("Name for this run", name), el("div", { class: "below" }, below));
   }

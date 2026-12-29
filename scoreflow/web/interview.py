@@ -14,6 +14,9 @@ WORDS = {"piano": ["piano"], "vocals": ["voice", "vocal", "choir"], "violin": ["
          "flute": ["flute"], "acoustic-guitar": ["guitar"], "bass-guitar": ["bass"],
          "double-bass": ["bass"], "trumpet": ["trumpet"], "tenor-sax": ["sax"],
          "piano-vocals": ["piano", "voice", "vocal"], "multi": []}
+# Separation models name their stems like this. Guitar and piano need a six-stem model.
+STEMS = {"vocals": "vocals", "bass-guitar": "bass", "double-bass": "bass", "piano": "piano",
+         "acoustic-guitar": "guitar"}
 NAMES = {"rubato": "Rubato", "dettato": "dettato", "basic-pitch": "Basic Pitch"}
 
 
@@ -31,6 +34,7 @@ def catalogue():
                   dict(id="many", name="Multiple instruments"), dict(id="unsure", name="I'm not sure")],
         present=[dict(id="yes", name="Yes"), dict(id="no", name="No"),
                  dict(id="unsure", name="I'm not sure")],
+        stems=STEMS,
         results=[dict(id="transcription", name="Transcription, the notes as played"),
                  dict(id="arrangement", name="Arrangement or cover",
                       reason="Not available. Scoreflow only writes what it hears.")],
@@ -55,16 +59,32 @@ def plan(answers, ready):
     if engine != wanted[0]:
         notes.append(f"{NAMES[wanted[0]]} suits this better, but it is not set up. "
                      f"Using {NAMES[engine]}.")
-    if not alone:
+    separate = not alone and answers.get("separate") == "studio"
+    model = answers.get("studio_model") if separate else None
+    if separate and not (isinstance(model, str) and model):
+        raise ValueError("Choose the Studio model that separates the recording")
+    keep = STEMS.get(instrument) if separate and answers.get("keep") == "only" else None
+    if separate:
+        if keep in ("piano", "guitar"):
+            notes.append(f"This needs a model that gives {keep} its own stem, such as a six-stem one.")
+        if engine == "basic-pitch":
+            notes.append("Drums are left out.")
+    elif not alone:
         if engine == "basic-pitch":
             notes.append("Basic Pitch puts every instrument in one part.")
         elif instrument in SOLO:
             notes.append("Every instrument is transcribed, not only the one you chose. "
                          "Its parts are marked in the result.")
+        if instrument in ("vocals", "piano-vocals"):
+            notes.append("The singing may not get a part of its own. "
+                         "Separate the recording first for that.")
+    if not alone:
         if answers.get("present") == "no":
             notes.append("If the instrument is not in the recording, choose Multi-Instrument.")
     if solo_piano and engine == "rubato":
         notes.append("Rubato also writes its own score, which is usually the better one.")
-    return dict(engine=engine, ready=bool(ready.get(engine)), separation="none", notes=notes,
+    return dict(engine=engine, ready=bool(ready.get(engine)), notes=notes,
+                separation="studio" if separate else "none", studio_model=model, keep_stems=keep,
+                part_name=SOLO[instrument] if alone and engine == "basic-pitch" else None,
                 words=WORDS[instrument],
                 score={"layout": "piano" if solo_piano else "parts"})

@@ -21,6 +21,7 @@ import webbrowser
 
 from . import commands
 from .audio import describe, peaks
+from .. import studio
 from .interview import catalogue, plan
 from .jobs import Jobs, cli_program, command_environment
 from .runs import Runs, list_files
@@ -154,6 +155,16 @@ class Server(ThreadingHTTPServer):
                     interpreter=sys.executable, folders=[str(f) for f in self.folders],
                     engines=engines, ffmpeg=bool(commands.find_ffmpeg()))
 
+    def shown_settings(self):
+        """The settings without Studio's API key, which never goes back to the page."""
+        found = {k: v for k, v in self.settings.data.items() if k != "studio_key"}
+        return found | {"studio_key_saved": bool(self.settings.data.get("studio_key"))}
+
+    def studio(self):
+        settings = self.settings.data
+        return studio.describe(settings.get("studio_url"),
+                               settings.get("studio_key") or os.environ.get(studio.KEY))
+
     def find(self, value):
         if not isinstance(value, str):
             raise Problem(400, "Choose a file")
@@ -199,7 +210,9 @@ class Server(ThreadingHTTPServer):
                               suggestion=self.free_name(run, taken))
             words = form.get("words") if isinstance(form.get("words"), list) else []
             self.run_settings.update(**{run: dict(form=form, score=choices, words=words)})
-            return {"id": self.jobs.start(kind, argv, run=run, form=form).id}
+            key = self.settings.data.get("studio_key")
+            hidden = {studio.KEY: key} if key and form.get("studio_model") else None
+            return {"id": self.jobs.start(kind, argv, run=run, form=form, secrets=hidden).id}
 
     def convert(self, form):
         source = self.find(form.get("audio"))
@@ -333,7 +346,8 @@ class Handler(BaseHTTPRequestHandler):
             raise Problem(400, "Send a JSON object")
         server, path = self.server, address.path
         if path == "/api/settings":
-            self.reply(server.settings.update(**commands.check_settings(form)))
+            server.settings.update(**commands.check_settings(form))
+            self.reply(server.shown_settings())
         elif path == "/api/interview":
             engines = {name: e["ready"] for name, e in server.state()["engines"].items()}
             try:
@@ -411,7 +425,9 @@ class Handler(BaseHTTPRequestHandler):
             info = describe(path)
             return self.reply(dict(info, peaks=peaks(path)) if info else {"duration_s": None})
         if address.path == "/api/settings":
-            return self.reply(self.server.settings.data)
+            return self.reply(self.server.shown_settings())
+        if address.path == "/api/studio":
+            return self.reply(self.server.studio())
         if address.path == "/api/interview":
             return self.reply(catalogue())
         if address.path == "/api/jobs":

@@ -10,6 +10,7 @@ import shutil
 import subprocess
 
 from ..rhythm import KEYS
+from ..studio import check_url
 from .interview import METERS
 
 ENGINES = ("basic-pitch", "dettato", "rubato")
@@ -65,6 +66,14 @@ def check_settings(form):
         value = text(form, name)
         if name == "device":
             choice(form, name, ("auto", "cpu", "cuda"), "device")
+        elif name == "studio_url":
+            try:
+                value = check_url(value) if value else ""
+            except ValueError as exc:
+                raise Invalid(str(exc)) from exc
+        elif name == "studio_key":
+            if not re.fullmatch(r"[!-~]*", value):
+                raise Invalid("The API key must be one word")
         elif name not in SETTINGS:
             raise Invalid(f"Unknown setting {name}")
         elif value:
@@ -114,9 +123,16 @@ def transcribe(form, find, settings):
             raise Invalid("Give the stems folder")
         values["stems_dir"] = os.path.abspath(os.path.expanduser(folder))
     if separation == "studio":
-        values |= dict(studio_group=text(form, "studio_group"), studio_dir=settings.get("studio_dir"))
-        if not values["studio_group"]:
-            raise Invalid("Give the Studio group id")
+        if model := text(form, "studio_model"):
+            values |= dict(studio_model=model, studio_url=settings.get("studio_url"))
+        elif group := text(form, "studio_group"):
+            values |= dict(studio_group=group, studio_dir=settings.get("studio_dir"))
+        else:
+            raise Invalid("Choose a Studio model")
+    if separation == "none":
+        values["part_name"] = text(form, "part_name")
+    else:
+        values["keep_stems"] = text(form, "keep_stems")
     return ["transcribe", find(form.get("audio")), *options(run=run, **values)]
 
 

@@ -139,7 +139,7 @@ export function jobName(job) {
 
 export function jobStatus(job) {
   if (job.state !== "running") return STATES[job.state] || job.state;
-  const stage = { loading: "Loading the model", transcribing: "Transcribing" }[job.stage] || "Working";
+  const stage = { loading: "Loading the model", separating: "Separating in Unsloth Studio", transcribing: "Transcribing" }[job.stage] || "Working";
   return `${stage}, ${clock(job.elapsed_s) || "0:00"}`;
 }
 

@@ -20,6 +20,8 @@ class Store:
             self.path.parent.mkdir(parents=True, exist_ok=True)
             # Replace in one step, so that a crash cannot leave half a file.
             spare = self.path.with_suffix(".tmp")
+            spare.unlink(missing_ok=True)
+            spare.touch(0o600)  # settings can hold an API key
             spare.write_text(json.dumps(self.data, indent=2), encoding="utf-8")
             os.replace(spare, self.path)
         return self.data

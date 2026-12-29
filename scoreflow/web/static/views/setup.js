@@ -33,6 +33,26 @@ function report(info, engines) {
 
 export async function setupView({ signal }) {
   const settings = await api("/api/settings");
+  const studio = el("div", { "aria-live": "polite" });
+  const key = el("input", { type: "password", name: "studio_key", autocomplete: "off",
+    placeholder: settings.studio_key_saved ? "Saved. Type a new one to replace it" : "sk-unsloth-…" });
+  const forget = el("button", { type: "button", class: "quiet", hidden: !settings.studio_key_saved, onclick: async () => {
+    await post("/api/settings", { studio_key: "" });
+    key.placeholder = "sk-unsloth-…";
+    forget.hidden = true;
+    askStudio();
+  } }, "Forget the key");
+  async function askStudio() {
+    studio.replaceChildren(el("p", {}, "Asking Unsloth Studio."));
+    try {
+      const found = await api("/api/studio");
+      if (signal.aborted) return;
+      studio.replaceChildren(...table("Unsloth Studio", [
+        ["Connection", found.ready ? `Ready at ${found.url}` : `Not ready. ${found.reason}.`],
+        found.loaded ? ["Loaded now", found.loaded] : null,
+        ...found.models.map((m) => [m.name, m.downloaded ? "Ready to separate" : "Not downloaded. Get it on Studio's Audio page."])]).filter(Boolean));
+    } catch (error) { studio.replaceChildren(fault(error.message)); }
+  }
   const result = el("div", { "aria-live": "polite" });
   const save = el("button", { type: "submit" }, "Save and check");
   const test = el("button", { type: "button", class: "quiet", onclick: () => check(true) }, "Make a test PDF");
@@ -42,7 +62,13 @@ export async function setupView({ signal }) {
     save.disabled = true;
     try {
       const values = formData(form);
-      await post("/api/settings", Object.fromEntries([...form.elements].filter((e) => e.name).map((e) => [e.name, values[e.name] || ""])));
+      // An empty key box means that the saved key stays.
+      const named = [...form.elements].filter((e) => e.name && (e !== key || key.value));
+      const saved = await post("/api/settings", Object.fromEntries(named.map((e) => [e.name, values[e.name] || ""])));
+      key.value = "";
+      key.placeholder = saved.studio_key_saved ? "Saved. Type a new one to replace it" : "sk-unsloth-…";
+      forget.hidden = !saved.studio_key_saved;
+      askStudio();
       await check(false);
     } catch (error) {
       result.replaceChildren(fault(error.message));
@@ -53,7 +79,10 @@ export async function setupView({ signal }) {
   field("Models folder", text("models_dir"), "Holds the dettato folders, rubato.ckpt or both."),
   field("Python of Rubato's environment", text("worker"), "The python program inside that environment."),
   field("MuseScore program", text("musescore"), "Only if it is not found by itself."),
-  field("Unsloth Studio folder", text("studio_dir"), "Only for Studio separations."),
+  field("Unsloth Studio address", text("studio_url"), "Leave empty for http://127.0.0.1:8888."),
+  field("Unsloth Studio API key", key, "Make one with full access in Studio under Settings, API. It is saved on this computer."),
+  el("div", { class: "row" }, forget),
+  field("Unsloth Studio folder", text("studio_dir"), "Only for reusing earlier separations."),
   el("div", { class: "row" }, save, test));
   async function check(pdf) {
     save.disabled = test.disabled = true;
@@ -68,5 +97,6 @@ export async function setupView({ signal }) {
     save.disabled = test.disabled = false;
   }
   check(false);
-  return [el("h1", {}, "Setup"), lead("What this computer has ready. Nothing is downloaded. A test PDF is saved in outputs."), form, result];
+  askStudio();
+  return [el("h1", {}, "Setup"), lead("What this computer has ready. Nothing is downloaded. A test PDF is saved in outputs."), form, studio, result];
 }
