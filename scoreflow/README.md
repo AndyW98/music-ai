@@ -11,7 +11,8 @@ python -m scoreflow web
 
 From the repository folder you can also run `scoreflow-web.bat` (Windows),
 `scoreflow-web.sh` (macOS and Linux) or `scoreflow-web.ps1` (PowerShell). They
-use `.venv` when present and pass extra arguments to `scoreflow web`.
+create `.venv` and install `requirements.txt` if that has not been done yet,
+then start the page, and pass extra arguments to `scoreflow web`.
 
 This opens a local page for the whole workflow: upload a recording, transcribe
 it, look at and listen to the notes, write scores and check accuracy. It runs the

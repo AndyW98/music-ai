@@ -1,48 +1,79 @@
-# Start the Scoreflow web interface. Extra arguments go to "python -m scoreflow web".
+# Set up the Scoreflow environment if needed and start the web interface.
+# Extra arguments go to "python -m scoreflow web".
 # If PowerShell blocks scripts, run: powershell -ExecutionPolicy Bypass -File .\scoreflow-web.ps1
 $ErrorActionPreference = "Stop"
 Set-Location -LiteralPath $PSScriptRoot
 
+function Test-Python([string]$Exe, [string[]]$Prefix) {
+    if (-not $Exe) { return $false }
+    & $Exe @Prefix -c "import sys; raise SystemExit(sys.version_info < (3, 12))" 2>$null
+    return $LASTEXITCODE -eq 0
+}
+
+function Stop-WithMessage([string]$Message) {
+    Write-Host $Message
+    Read-Host "Press Enter to close"
+    exit 1
+}
+
 $exe = $null
 $prefix = @()
-foreach ($candidate in @(".venv\Scripts\python.exe", ".venv/bin/python")) {
-    $path = Join-Path $PSScriptRoot $candidate
-    if (Test-Path -LiteralPath $path) { $exe = $path; break }
+$venv = Join-Path $PSScriptRoot ".venv\Scripts\python.exe"
+if (Test-Path -LiteralPath $venv) {
+    if (-not (Test-Python $venv @())) {
+        Stop-WithMessage "The environment in .venv uses Python older than 3.12. Delete the .venv folder and run this again."
+    }
+    $exe = $venv
 }
+
 if (-not $exe) {
-    foreach ($name in @("python", "python3")) {
-        $found = Get-Command $name -ErrorAction SilentlyContinue | Select-Object -First 1
-        if ($found) { $exe = $found.Source; break }
+    $candidates = @(
+        @{ Name = "py"; Prefix = @("-3.12") },
+        @{ Name = "py"; Prefix = @("-3.13") },
+        @{ Name = "py"; Prefix = @("-3.14") },
+        @{ Name = "py"; Prefix = @("-3") },
+        @{ Name = "python"; Prefix = @() },
+        @{ Name = "python3"; Prefix = @() }
+    )
+    foreach ($c in $candidates) {
+        $found = Get-Command $c.Name -ErrorAction SilentlyContinue | Select-Object -First 1
+        if ($found -and (Test-Python $found.Source $c.Prefix)) {
+            $exe = $found.Source
+            $prefix = $c.Prefix
+            break
+        }
     }
 }
+
 if (-not $exe) {
-    $found = Get-Command py -ErrorAction SilentlyContinue | Select-Object -First 1
-    if ($found) { $exe = $found.Source; $prefix = @("-3") }
-}
-if (-not $exe) {
-    Write-Host "Python 3.12 or later was not found. See docs\getting-started.md."
-    Read-Host "Press Enter to close"
-    exit 1
+    Stop-WithMessage "Python 3.12 or later is needed. Install it from https://www.python.org/downloads/ and run this again."
 }
 
-& $exe @prefix -c "import sys; raise SystemExit(sys.version_info < (3, 12))" 2>$null
+if (-not (Test-Path -LiteralPath $venv)) {
+    Write-Host "Creating the environment in .venv ..."
+    & $exe @prefix -m venv .venv
+    if (-not (Test-Path -LiteralPath $venv)) {
+        Stop-WithMessage "The environment could not be created in .venv."
+    }
+}
+$exe = $venv
+
+& $exe -c "import scoreflow.web.server" 2>$null
 if ($LASTEXITCODE -ne 0) {
-    Write-Host "Python 3.12 or later is required, but $exe is older or not working."
-    Read-Host "Press Enter to close"
-    exit 1
+    Write-Host "Installing the requirements ..."
+    $uv = Get-Command uv -ErrorAction SilentlyContinue | Select-Object -First 1
+    if ($uv) {
+        & $uv.Source pip install --python $exe -r requirements.txt
+    } else {
+        & $exe -m pip install -r requirements.txt
+    }
+    & $exe -c "import scoreflow.web.server" 2>$null
+    if ($LASTEXITCODE -ne 0) {
+        Stop-WithMessage "The requirements could not be installed. Check your internet connection and run this again."
+    }
 }
 
-& $exe @prefix -c "import scoreflow.web.server" 2>$null
-if ($LASTEXITCODE -ne 0) {
-    Write-Host "Scoreflow's dependencies are not installed for $exe."
-    Write-Host "Create the environment first:"
-    Write-Host "  py -m venv .venv"
-    Write-Host "  .venv\Scripts\python.exe -m pip install -r requirements.txt"
-    Read-Host "Press Enter to close"
-    exit 1
-}
-
-& $exe @prefix -m scoreflow web @args
+& $exe -m scoreflow web @args
 $code = $LASTEXITCODE
 if ($code -ne 0) {
     Write-Host ""

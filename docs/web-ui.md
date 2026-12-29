@@ -11,9 +11,11 @@ its local browser interface. The commands behind it are described in
 Or double-click a launcher in the repository folder: **`scoreflow-web.bat`** on
 Windows, **`scoreflow-web.sh`** on macOS and Linux, or **`scoreflow-web.ps1`** in
 PowerShell (if scripts are blocked, run
-`powershell -ExecutionPolicy Bypass -File .\scoreflow-web.ps1`). Each one uses
-`.venv` when it exists, otherwise the Python on your PATH, and passes any extra
-arguments through. When run from a terminal, `scoreflow-web.sh --port 9000` and
+`powershell -ExecutionPolicy Bypass -File .\scoreflow-web.ps1`). Each one does
+the setup for you: it creates `.venv` with the Python 3.12 or later it finds,
+installs `requirements.txt` the first time (with uv when it is installed), then
+starts the page. It needs an internet connection for that first install only.
+Extra arguments go to `scoreflow web`: `scoreflow-web.sh --port 9000` and
 `scoreflow-web.bat --port 9000` work the same as the command above.
 
 Your browser opens the page. If it does not, use the link in the terminal. Press
