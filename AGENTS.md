@@ -168,6 +168,10 @@ recording into performance events and then a readable score. It may import
   Positions are integer ticks, 24 per quarter. Triplets are the only positions
   not divisible by 3, and `export` relies on that.
 - `stems.check_stems` must pass before any stem is transcribed.
+- `web` serves a local page (`scoreflow/web/`, standard library only, plan in
+  `plans/web-ui.md`). It runs the CLI as subprocesses and never imports models.
+  Every request needs the token cookie, and `Server.artifact` is the only way to
+  serve a user file. The page adds text as text nodes, never as HTML.
 - `evaluate` and `benchmark` score performances, `compare-scores` written scores.
 - Tests in `tests/scoreflow/` run offline with stand-ins for models, MuseScore
   and Rubato. Never add a test that needs weights, a GPU or the network.

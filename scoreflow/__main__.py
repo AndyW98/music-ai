@@ -67,10 +67,22 @@ def main(argv=None):
     scores = commands.add_parser("compare-scores", help="Compare MusicXML scores with a correct one")
     scores.add_argument("scores", nargs="+", type=Path)
     scores.add_argument("--truth", required=True, type=Path)
+    web = commands.add_parser("web", help="Open the local browser interface")
+    web.add_argument("--host", default="127.0.0.1")
+    web.add_argument("--port", type=int, default=8765, help="0 picks any free port")
+    web.add_argument("--no-browser", action="store_true", help="Only print the link")
+    web.add_argument("--allow-dir", type=Path, action="append", default=[],
+                     help="Another folder whose files the page may open. Repeatable")
+    web.add_argument("--allow-remote", action="store_true",
+                     help="Permit a --host that other machines can reach")
     for command in (doctor, evaluate, benchmark, scores):
         command.add_argument("--output", type=Path, default=Path("outputs"))
     args = parser.parse_args(argv)
     try:
+        if args.command == "web":
+            from .web.server import serve
+            return serve(args.host, args.port, not args.no_browser, args.allow_dir,
+                         args.allow_remote)
         if args.command == "benchmark":
             from .benchmark import benchmark as compare_runs
             print(compare_runs(args.first, args.second, args.truth, args.output))

@@ -435,6 +435,10 @@ the network.
 
 ## 10. Phases
 
+Phase 1 is implemented. It has only `GET` requests, so the `POST` header check and
+its `<meta>` tag come with the first `POST` in phase 2, as does the uploads folder's
+first use.
+
 | Phase | Deliverable | Done when |
 |---|---|---|
 | 1 | `scoreflow/web/` skeleton, token, path safety, static shell, `/api/state`, `/api/doctor`, `/api/runs`, `/api/file` | tests for safety and discovery pass; page shows doctor and an empty run list |

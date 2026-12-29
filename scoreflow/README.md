@@ -3,6 +3,21 @@
 Run from the checkout. Evaluation and diagnostics use the existing requirements.
 Transcription needs the selected optional model provisioned locally.
 
+## Browser interface
+
+```powershell
+python -m scoreflow web
+```
+
+This opens a local page that lists every run with its scores and files, and
+checks what this computer has ready. It cannot start a transcription or a score
+yet. Use the commands below for that. Press Ctrl+C to stop it.
+
+The link holds an access token that changes on every start. The page opens files
+in `runs/`, `outputs/` and `work/uploads/`, plus any folder given with
+`--allow-dir`. Only this computer can reach it unless `--host` and
+`--allow-remote` are both given. `--port` and `--no-browser` are also available.
+
 ## Audio to performance MIDI
 
 Use an interpreter with the repository dependencies and one engine at a time.
