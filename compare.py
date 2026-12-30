@@ -14,6 +14,14 @@ with mir_eval's note-matching metrics. ``main`` writes ``comparison.json``,
 a short ``comparison.md``, level-matched listening copies and, on request, a
 MIDI file of the reference notes.
 
+Two subcommands help around that loop:
+
+- ``compare.py check RENDER EVENTS`` scores the detector on a render whose
+  written notes are known.
+- ``compare.py render SCORE.musicxml`` synthesizes a MusicXML score to WAV
+  without Dorico, so a draft can be tuned against the recording before the
+  Dorico export is made.
+
 Input files are only ever opened for reading. Every output is a new file.
 """
 
@@ -27,6 +35,7 @@ import json
 from pathlib import Path
 import sys
 import tempfile
+import xml.etree.ElementTree as ET
 
 import mir_eval
 import numpy as np
@@ -503,8 +512,26 @@ def compare(reference, rendered, event_map=None, instrument_range=None, alignmen
         pairs = align(original, render)
     anchors = [(i, j) for i, j in pairs if i is not None and j is not None
                and abs(original[i].pitch - render[j].pitch) < .6]
-    # Constant offset between the files, taken from the first anchor note.
-    shift = render[anchors[0][1]].start - original[anchors[0][0]].start if anchors else None
+    # Constant offset between the files, taken from the first anchor note when
+    # the anchors agree with it — otherwise from the majority cluster's median.
+    # One mispaired opening note (a semitone off, or a neighbour) otherwise
+    # latches a spurious shift on every later row: on one transcription the
+    # first anchor was 1.4 s from the consensus of 260 anchors, and the median
+    # anchor offset was -0.07 s. Even a first anchor 30 ms from the median
+    # cost 0.09 F1 at a fine grid, because the 50 ms tolerance is tight. When
+    # half the anchors cluster within PHRASE_TOLERANCE_S of their median, that
+    # median is used. Phrase alignment keeps the first anchor: the spread there
+    # is drift, which the local time map absorbs.
+    shift = None
+    if anchors:
+        first = float(render[anchors[0][1]].start - original[anchors[0][0]].start)
+        shift = first
+        if warp is None:
+            offsets = np.array([render[j].start - original[i].start for i, j in anchors])
+            centre = float(np.median(offsets))
+            cluster = offsets[np.abs(offsets - centre) <= PHRASE_TOLERANCE_S]
+            if len(cluster) >= max(3, len(offsets) // 2):
+                shift = float(np.median(cluster))
     gain = float(20 * np.log10(reference["rms"] / rendered["rms"]))
     rows = []
     for i, j in pairs:
@@ -1512,6 +1539,300 @@ def check_markdown(result):
                       "or the score.", ""])
 
 
+# --------------------------------------------------------------------------- MusicXML render
+# ``compare.py render SCORE.musicxml`` turns a score into WAV files with additive
+# synthesis, so a draft can be compared with a recording without Dorico. It
+# measures the score's *content*: the pitch tracker sees clean tones, so what
+# is left is note identity and timing, not a sample library's attack, release
+# and reverb. The Dorico export is still the final check.
+
+RENDER_RATE = 44100
+# Silence left at the end of each note. A repeated pitch needs an audible gap
+# (or a level dip of 6 dB or more) to be detected as a new attack, and a steady
+# tone has neither, so every note is played slightly short.
+RENDER_GAP_S = .03
+RENDER_MIN_SOUND_S = .06
+RENDER_ATTACK_S = .008
+RENDER_RELEASE_S = .012
+# A repeated pitch with too little room for a gap gets a level dip instead,
+# the way a slurred repeated note is re-articulated: the tracker splits a
+# steady note where the level falls 6 dB and comes back within 50 ms. The
+# dip is wide enough to read through the tracker's 40 ms RMS window.
+RENDER_DIP_FALL_S = .06
+RENDER_DIP_RISE_S = .02
+RENDER_DIP_GAIN = .20
+RENDER_DIP_TOLERANCE_S = .001
+RENDER_PEAK = .5
+RENDER_TAIL_S = .5
+RENDER_TEMPO = 120.
+RENDER_STEPS = {"C": 0, "D": 2, "E": 4, "F": 5, "G": 7, "A": 9, "B": 11}
+RENDER_HARMONICS = ((1, 1.), (2, .5), (3, .3), (4, .15), (5, .08))
+
+
+def musicxml_pitch(element):
+    """MIDI pitch of a ``<note>`` element, or ``None`` for a rest or unpitched note."""
+    pitch = element.find("pitch")
+    if pitch is None:
+        return None
+    step, octave = pitch.findtext("step"), pitch.findtext("octave")
+    if step not in RENDER_STEPS or octave is None:
+        return None
+    return int(round(12 * (int(octave) + 1) + RENDER_STEPS[step] + float(pitch.findtext("alter") or 0)))
+
+
+def musicxml_parts(path):
+    """Read a score-partwise MusicXML file into notes in quarter-note time.
+
+    Returns ``(parts, tempo)``: a list of ``{"id", "name", "notes"}`` where each
+    note is ``{"start_q", "end_q", "pitch", "bar", "beat", "voice"}`` in quarter
+    notes from the start of the score, and the tempo map as ``[(quarter, bpm)]``.
+    ``<backup>`` and ``<forward>`` move the cursor, ``<chord>`` notes share the
+    previous onset, and tied notes are merged into one note.
+    """
+    path = Path(path)
+    try:
+        root = ET.parse(path).getroot()
+    except (ET.ParseError, OSError) as error:
+        raise ValueError(f"Cannot read MusicXML {path.name}: {error}") from error
+    if root.tag != "score-partwise":
+        raise ValueError(f"MusicXML {path.name} is not a score-partwise score")
+    names = {}
+    for score_part in root.findall("part-list/score-part"):
+        names[score_part.get("id")] = ((score_part.findtext("part-name") or "").strip()
+                                       or score_part.get("id") or "part")
+    tempo = []
+    parts = []
+    for part in root.findall("part"):
+        divisions, cursor, beat_quarters, bar_quarters = 1, 0., 1., None
+        notes, open_ties, last_start, problems = [], {}, None, []
+        for number, measure in enumerate(part.findall("measure"), 1):
+            measure_start, top = cursor, cursor
+            for element in measure:
+                if element.tag == "attributes":
+                    divisions = int(element.findtext("divisions") or divisions)
+                    beat_type = element.findtext("time/beat-type")
+                    if beat_type:
+                        beat_quarters = 4. / int(beat_type)
+                    beats = element.findtext("time/beats")
+                    if beat_type and beats:
+                        bar_quarters = int(beats) * beat_quarters
+                elif element.tag == "direction":
+                    sound = element.find("sound")
+                    if sound is not None and sound.get("tempo"):
+                        tempo.append((cursor, float(sound.get("tempo"))))
+                elif element.tag == "sound":
+                    # Dorico's MusicXML export writes <sound tempo> straight
+                    # under <measure> (after a <backup>), not inside a
+                    # <direction>. Reading only directions rendered a 138 BPM
+                    # export at the 120 BPM default, shifting every note.
+                    if element.get("tempo"):
+                        tempo.append((cursor, float(element.get("tempo"))))
+                elif element.tag == "backup":
+                    cursor -= int(element.findtext("duration") or 0) / divisions
+                elif element.tag == "forward":
+                    cursor += int(element.findtext("duration") or 0) / divisions
+                    top = max(top, cursor)
+                elif element.tag == "note":
+                    length = int(element.findtext("duration") or 0) / divisions
+                    if element.find("chord") is not None and last_start is not None:
+                        start = last_start
+                    else:
+                        start = last_start = cursor
+                        cursor += length
+                        top = max(top, cursor)
+                    pitch = musicxml_pitch(element)
+                    if pitch is None or length <= 0:
+                        continue
+                    ties = {tie.get("type") for tie in element.findall("tie")}
+                    if "stop" in ties and pitch in open_ties:
+                        notes[open_ties[pitch]]["end_q"] = max(notes[open_ties[pitch]]["end_q"],
+                                                               start + length)
+                        if "start" not in ties:
+                            del open_ties[pitch]
+                        continue
+                    notes.append({"start_q": start, "end_q": start + length, "pitch": pitch,
+                                  "bar": number,
+                                  "beat": round(1 + (start - measure_start) / beat_quarters, 3),
+                                  "voice": element.findtext("voice")})
+                    if "start" in ties:
+                        open_ties[pitch] = len(notes) - 1
+            cursor = top
+            # A measure whose voices do not sum to the bar length shifts every
+            # later note, so it is reported rather than silently rendered.
+            if bar_quarters is not None and abs((top - measure_start) - bar_quarters) > 1e-6:
+                problems.append({"bar": number, "expected_q": bar_quarters,
+                                 "got_q": round(top - measure_start, 4)})
+        if notes:
+            parts.append({"id": part.get("id") or f"P{len(parts) + 1}",
+                          "name": names.get(part.get("id"), part.get("id") or "part"),
+                          "notes": sorted(notes, key=lambda n: (n["start_q"], n["pitch"])),
+                          "measure_problems": problems})
+    if not parts:
+        raise ValueError(f"No notes in MusicXML {path.name}")
+    tempo = sorted(tempo) or [(0., RENDER_TEMPO)]
+    if tempo[0][0] > 0:
+        tempo.insert(0, (0., RENDER_TEMPO))
+    return parts, tempo
+
+
+def seconds_at(tempo, quarter):
+    """Seconds from the start of the score at a quarter-note position."""
+    seconds, last_q, bpm = 0., 0., tempo[0][1]
+    for position, value in tempo:
+        if position >= quarter:
+            break
+        seconds += (position - last_q) * 60. / bpm
+        last_q, bpm = position, value
+    return seconds + (quarter - last_q) * 60. / bpm
+
+
+def repeated_boundaries(notes):
+    """Times where a note is followed immediately by another at the same pitch."""
+    ordered = sorted(notes, key=lambda n: (n["start_s"], n["pitch"]))
+    return [following["start_s"] for previous, following in zip(ordered, ordered[1:])
+            if following["pitch"] == previous["pitch"]
+            and abs(following["start_s"] - previous["end_s"]) <= RENDER_DIP_TOLERANCE_S]
+
+
+def apply_dips(samples, boundaries, rate=RENDER_RATE):
+    """Lower the level around each repeated-pitch boundary so the tracker hears a reattack."""
+    for boundary in boundaries:
+        centre = int(round(boundary * rate))
+        fall = int(round(RENDER_DIP_FALL_S * rate))
+        rise = int(round(RENDER_DIP_RISE_S * rate))
+        first, last = max(0, centre - fall), min(len(samples), centre + rise)
+        if last <= first:
+            continue
+        offsets = (np.arange(first, last) - centre) / rate
+        shape = np.where(offsets < 0,
+                         1 - (1 - RENDER_DIP_GAIN) * (offsets + RENDER_DIP_FALL_S) / RENDER_DIP_FALL_S,
+                         RENDER_DIP_GAIN + (1 - RENDER_DIP_GAIN) * offsets / RENDER_DIP_RISE_S)
+        samples[first:last] *= np.clip(shape, RENDER_DIP_GAIN, 1.)
+    return samples
+
+
+def synthesize(notes, end_s, rate=RENDER_RATE, gap=RENDER_GAP_S):
+    """Additive-synthesis audio for note events with ``start_s``, ``end_s`` and ``pitch``.
+
+    Each note is a steady harmonic tone with a short attack and release, played
+    ``gap`` seconds short (never shorter than ``RENDER_MIN_SOUND_S``), so the
+    tracker hears a fresh attack for every written note. A repeated pitch keeps
+    its full length and gets a level dip at the boundary instead (``apply_dips``),
+    because a gap long enough to read as silence would leave a short note with
+    too little sound to detect. Peaks are scaled to ``RENDER_PEAK``.
+    """
+    samples = np.zeros(int(round(rate * end_s)))
+    boundaries = repeated_boundaries(notes)
+    for note in notes:
+        start, end = note["start_s"], note["end_s"]
+        length = end - start
+        if not any(abs(end - boundary) <= RENDER_DIP_TOLERANCE_S for boundary in boundaries):
+            length = max(length - gap, min(length, RENDER_MIN_SOUND_S))
+        first = int(round(start * rate))
+        count = min(int(round(length * rate)), len(samples) - first)
+        if count <= 0:
+            continue
+        t = np.arange(count) / rate
+        frequency = 440. * 2 ** ((note["pitch"] - 69) / 12)
+        wave = sum(weight * np.sin(2 * np.pi * k * frequency * t)
+                   for k, weight in RENDER_HARMONICS if k * frequency < rate / 2)
+        envelope = np.minimum(1., t / RENDER_ATTACK_S) * np.minimum(1., (length - t) / RENDER_RELEASE_S)
+        samples[first:first + count] += envelope * wave
+    apply_dips(samples, boundaries, rate)
+    peak = np.max(np.abs(samples)) if len(samples) else 0.
+    return samples * (RENDER_PEAK / peak) if peak > 0 else samples
+
+
+def render_events(part):
+    """Event-map rows for one rendered part, in the columns ``read_event_map`` takes."""
+    return [{"time_s": round(n["start_s"], 4), "pitch": n["pitch"],
+             "duration_s": round(n["end_s"] - n["start_s"], 4),
+             "bar": n["bar"], "beat": n["beat"], "part": part["name"], "voice": n["voice"]}
+            for n in part["notes"]]
+
+
+def render_score(path, gap=RENDER_GAP_S, end=None):
+    """Render a MusicXML score to per-part note events in seconds.
+
+    Returns ``{"parts": [{"id", "name", "slug", "notes"}], "tempo": tempo map,
+    "end_s": seconds}``. ``notes`` carry ``start_s``, ``end_s``, ``pitch``, ``bar``,
+    ``beat`` and ``voice``.
+    """
+    parts, tempo = musicxml_parts(path)
+    used, rendered = {}, []
+    for part in parts:
+        slug = "".join(c if c.isalnum() else "-" for c in part["name"].lower()).strip("-") or part["id"]
+        used[slug] = used.get(slug, 0) + 1
+        if used[slug] > 1:
+            slug = f"{slug}-{part['id'].lower()}"
+        notes = [{**n, "start_s": seconds_at(tempo, n["start_q"]),
+                  "end_s": seconds_at(tempo, n["end_q"])} for n in part["notes"]]
+        rendered.append({"id": part["id"], "name": part["name"], "slug": slug, "notes": notes})
+    last = max(n["end_s"] for part in rendered for n in part["notes"])
+    return {"parts": rendered, "tempo": tempo,
+            "end_s": last + RENDER_TAIL_S if end is None else end,
+            "measure_problems": [problem for part in parts for problem in part["measure_problems"]]}
+
+
+def render_main(argv):
+    """``compare.py render SCORE.musicxml``: synthesize a score to WAV without Dorico.
+
+    Writes a new folder under ``--output`` with one WAV per part, a mix, an
+    events CSV per part (for ``compare.py check`` and ``--event-map``) and
+    ``render.json``. Prints the folder path.
+    """
+    parser = argparse.ArgumentParser(
+        prog="compare.py render",
+        description="Synthesize a MusicXML score to WAV files without Dorico, for tuning a "
+                    "draft against the recording before the Dorico export.")
+    parser.add_argument("score", type=Path, help="score-partwise MusicXML file")
+    parser.add_argument("--output", type=Path, default=Path("outputs"))
+    parser.add_argument("--gap", type=float, default=RENDER_GAP_S, metavar="SECONDS",
+                        help=f"silence left at the end of each note (default {RENDER_GAP_S})")
+    parser.add_argument("--end", type=float, metavar="SECONDS",
+                        help="length of the render; default is the last note end plus a tail")
+    args = parser.parse_args(argv)
+    try:
+        if not (np.isfinite(args.gap) and 0 <= args.gap < 1):
+            raise ValueError("--gap must be 0 or more and under 1 second")
+        if args.end is not None and not (np.isfinite(args.end) and args.end > 0):
+            raise ValueError("--end must be more than 0 seconds")
+        score = render_score(args.score, args.gap, args.end)
+        for problem in score["measure_problems"]:
+            print(f"warning: bar {problem['bar']} sums to {problem['got_q']} quarter notes, "
+                  f"not {problem['expected_q']}", file=sys.stderr)
+        folder = new_folder(args.output, "render-")
+        mix = np.zeros(int(round(RENDER_RATE * score["end_s"])))
+        files = {"mix": f"{args.score.stem}-mix.wav"}
+        for part in score["parts"]:
+            audio = synthesize(part["notes"], score["end_s"], gap=args.gap)
+            mix += audio
+            wav = f"{args.score.stem}-{part['slug']}.wav"
+            soundfile.write(folder / wav, audio, RENDER_RATE, subtype="PCM_16")
+            files[part["id"]] = wav
+            events = f"{args.score.stem}-{part['slug']}-events.csv"
+            with (folder / events).open("w", newline="", encoding="utf-8") as target:
+                writer = csv.DictWriter(target, ["time_s", "pitch", "duration_s", "bar", "beat",
+                                                 "part", "voice"])
+                writer.writeheader()
+                writer.writerows(render_events(part))
+            part["events"] = events
+            print(f"{part['name']}: {len(part['notes'])} notes, {wav}")
+        peak = np.max(np.abs(mix)) if len(mix) else 0.
+        soundfile.write(folder / files["mix"], mix * (RENDER_PEAK / peak) if peak > 0 else mix,
+                        RENDER_RATE, subtype="PCM_16")
+        (folder / "render.json").write_text(json.dumps({
+            "score": args.score.name, "tempo": score["tempo"], "end_s": score["end_s"],
+            "gap_s": args.gap, "files": files,
+            "measure_problems": score["measure_problems"],
+            "parts": [{k: part[k] for k in ("id", "name", "events")}
+                      | {"notes": len(part["notes"])} for part in score["parts"]]},
+            indent=2, allow_nan=False), encoding="utf-8")
+        print(folder)
+    except (OSError, ValueError) as error:
+        parser.exit(2, f"Render failed: {error}\n")
+
+
 def check_ranges(*ranges):
     for start, end in ranges:
         if not np.isfinite(start) or start < 0 or (end is not None and (not np.isfinite(end) or end <= start)):
@@ -1566,10 +1887,13 @@ def main(argv=None):
     argv = sys.argv[1:] if argv is None else argv
     if argv[:1] == ["check"]:
         return check_main(argv[1:])
+    if argv[:1] == ["render"]:
+        return render_main(argv[1:])
     parser = argparse.ArgumentParser(
         description=__doc__.splitlines()[0],
-        epilog="Run 'compare.py check RENDER EVENTS' to score the note detector on a "
-               "render against its known written notes.")
+        epilog="Subcommands: 'compare.py check RENDER EVENTS' scores the note detector on a "
+               "render against its known written notes; 'compare.py render SCORE.musicxml' "
+               "synthesizes a MusicXML score to WAV without Dorico.")
     parser.add_argument("reference", type=Path)
     parser.add_argument("render", type=Path)
     # Starts default to 0 s; ends default to the end of each file.

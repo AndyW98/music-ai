@@ -17,6 +17,7 @@ nav = [
   { "Dorico transcription skill" = "dorico-skill.md" },
   { "Run a comparison" = "usage.md" },
   { "Read the report" = "report.md" },
+  { "Scoreflow in the browser" = "web-ui.md" },
   { "How it works" = "how-it-works.md" },
   { "Troubleshooting" = "troubleshooting.md" },
   { "Validate the detector" = "validation.md" },

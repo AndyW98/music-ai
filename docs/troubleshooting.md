@@ -3,7 +3,8 @@
 ## Error messages
 
 All errors start with `Comparison failed:` (`Detector check failed:` for
-`compare.py check`) and exit with status 2.
+`compare.py check`, `Render failed:` for `compare.py render`) and exit with
+status 2.
 
 | Message | What to do |
 |---|---|
@@ -30,6 +31,11 @@ All errors start with `Comparison failed:` (`Detector check failed:` for
 | `--midi-quantize must be a number of beats such as 0.25 or 1/3` | Give the grid in beats, as a decimal or a fraction. |
 | `--midi-quantize needs --midi-tempo` | Add the tempo the grid is counted in. |
 | `--midi filters excluded every note` | Lower `--midi-min-confidence`, or widen `--instrument-range`. |
+| `Cannot read MusicXML <file>: …` | The file is not well-formed XML, or it cannot be read. Check that the MusicXML is complete. |
+| `MusicXML <file> is not a score-partwise score` | Only `score-partwise` MusicXML is read. Export or generate that form. |
+| `No notes in MusicXML <file>` | The score has only rests, or the `<note>` elements have no `<pitch>`. |
+| `--gap must be 0 or more and under 1 second` | Use a gap such as `0.03` or `0.05`. |
+| `--end must be more than 0 seconds` | Give the render length in seconds, or drop `--end`. |
 | File or permission errors | Check the path. In PowerShell, put quotes around paths that contain spaces. |
 
 Supported formats are those libsndfile reads, including WAV, FLAC and OGG

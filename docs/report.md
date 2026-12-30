@@ -16,7 +16,9 @@ Reference cache hit
 
 Render offset at first pitch-matched attack
 :   The constant time shift between the files, in seconds. All attack values
-    are measured after removing this shift.
+    are measured after removing this shift. It is the first pitch-matched
+    pair's start difference, unless at least half of the pitch-matched pairs
+    cluster within 0.25 s of their median offset (then that median is used).
 
 Render gain for RMS comparison
 :   The gain, in dB, that would make the render's overall RMS equal the

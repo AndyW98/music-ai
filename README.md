@@ -9,7 +9,7 @@ start with the [first-time setup guide](docs/getting-started.md).
 
 ## Audio-to-Dorico skill in ChatGPT desktop (Windows)
 
-The repository includes the [Dorico audio transcription skill](.agents/skills/dorico-audio-transcription/SKILL.md). It guides Codex through an audio-only draft, a readable Dorico score, repeated Dorico WAV exports, and review with this CLI. It creates one new Dorico project for a run, then revises that project; it does not edit projects that existed before the run. Hindsight memory is optional. The skill does not turn this CLI into an automatic polyphonic transcriber: its pitch detector follows one dominant note at a time.
+The repository includes the [Dorico audio transcription skill](.agents/skills/dorico-audio-transcription/SKILL.md). It guides Codex through an audio-only draft, a readable Dorico score, repeated Dorico WAV exports, and review with this CLI. It creates one new Dorico project for a run, then revises that project; it does not edit projects that existed before the run. Long-term memory lives in the user's Obsidian Memory vault (via the Obsidian MCP tools), which the skill uses to recall a recording's earlier runs and to log bugs for later runs; Hindsight is optional and secondary. For a mixed recording the skill separates stems first with Unsloth Studio's HTDemucs (the chat MCP tool `generate_audio(workflow="separate")`) and transcribes the vocal and bass stems. The whole loop is one command, `.agents/skills/dorico-audio-transcription/scripts/transcribe.py <run>`: download and convert (`--url`), register and separate (`--separate`, then `generate_audio`), fetch and verify the stems (`--fetch-stems`), then analysis, Basic Pitch, a MusicXML draft, a headless render and the comparison, written to `report.md`/`report.html` (`--report md|html|both`). The skill does not turn this CLI into an automatic polyphonic transcriber: its pitch detector follows one dominant note at a time.
 
 1. Install the [ChatGPT desktop app for Windows](https://learn.chatgpt.com/docs/app/windows), [Dorico](https://www.steinberg.net/dorico/), [Git for Windows](https://git-scm.com/download/win), Python 3.12 or later, and [uv](https://docs.astral.sh/uv/getting-started/installation/) (or use standard `venv`). Sign in to the desktop app. Use its Windows-native agent so it can reach Dorico on the same PC. Check your Dorico version against the integration's supported versions.
 2. Clone this repository with the command below. In ChatGPT desktop, switch to **Codex**, add the cloned `music-ai` folder as a local project, and start a new task there. Codex discovers the checked-in skill from `.agents/skills/`; open **Skills** in the sidebar to confirm it appears. If it does not, restart the app or start a new task. The standalone skill is available in the desktop app's Codex environment; merely pasting the repository URL into an ordinary Chat does not install it.
@@ -58,7 +58,9 @@ can be imported into Dorico as a first draft. Add `--event-map` with a CSV
 or a Dorico MIDI export of the render's notes to locate each event by bar,
 beat, part and voice, and `--excerpts` to write short level-matched clips
 of each flagged event. `compare.py check render.wav notes.mid` measures what
-the note detector misses on a render with known notes. `--instrument-range C4 D7`
+the note detector misses on a render with known notes. `compare.py render
+score.musicxml` synthesizes a MusicXML score to WAV without Dorico, so a draft
+can be tuned against the recording before the Dorico export. `--instrument-range C4 D7`
 flags notes the instrument cannot play, and suspected octave errors are flagged
 automatically. Flagged notes are never removed. `--align phrase` follows
 local tempo changes and repeats. The report explains the note match score by
@@ -126,6 +128,31 @@ command line. The `Tests` workflow runs them on Windows and Linux with Python
 - Optional: [uv](https://github.com/astral-sh/uv)
 
 Full list with versions: [docs/dependencies.md](docs/dependencies.md).
+
+## Tune a score without Dorico
+
+Each transcription keeps its own run folder, `runs/<name>/`, with everything it
+produces (`reference.wav`, `stems/`, `notes.json`, `draft.musicxml`, `render/`,
+`run.json`, `report.md`). `/runs/` is git-ignored.
+
+`compare.py render` turns a `score-partwise` MusicXML file into WAV files with
+additive synthesis: one WAV and one events CSV per part, a mix, and a
+`render.json` manifest. It needs no Dorico or MuseScore and takes about 3 s for
+a four-minute score.
+
+```powershell
+.\.venv\Scripts\python.exe compare.py render runs/name/draft.musicxml --output runs/name/render
+.\venv\Scripts\python.exe compare.py check <render>/draft-soprano.wav <render>/draft-soprano-events.csv
+.\venv\Scripts\python.exe compare.py runs/name/stems/vocals.wav <render>/draft-soprano.wav --event-map <render>/draft-soprano-events.csv
+```
+
+The first command renders the score. The second is the **ceiling**: what the
+detector recovers from a clean render of the written notes. The third compares
+a rendered part with its own stem. If the ceiling is about 1.0, a lower score
+against the recording is the transcription's fault. Compare each part with its
+own stem, never with the mix. The renderer measures score content, not
+instrument sound: peaks are normalised to 0.5, so level deltas are meaningless.
+See [Tune a score without Dorico](docs/usage.md#tune-a-score-without-dorico).
 
 ## Documentation site
 

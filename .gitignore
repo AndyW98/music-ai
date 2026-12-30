@@ -1,6 +1,8 @@
 node_modules/
 .DS_Store
 /.venv/
+/.rubato-venv/
+/models/
 /work/
 /outputs/
 __pycache__/
@@ -8,5 +10,6 @@ __pycache__/
 *.ogg
 *.flac
 *.dorico
+/runs/
 /site/
 /samples/

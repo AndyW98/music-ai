@@ -1,6 +1,6 @@
-# Hindsight memory (optional)
+# Hindsight memory (optional, secondary)
 
-Hindsight is the preferred long-term memory for this workflow when the user has already configured it. It is not required to transcribe audio. Discover the available MCP tools and configured bank at runtime; do not assume another person's server name, address, credentials, or bank ID. The original setup used a case-sensitive `Music` bank.
+Hindsight is **secondary** to the Obsidian Memory vault, which is the default long-term memory for this workflow (see [obsidian.md](obsidian.md)). Use Hindsight only when it is configured and reachable and the Obsidian vault is not. It is not required to transcribe audio. Discover the available MCP tools and configured bank at runtime; do not assume another person's server name, address, credentials, or bank ID. The original setup used a case-sensitive `Music` bank.
 
 ## At the start of a run
 

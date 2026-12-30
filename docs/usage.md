@@ -226,6 +226,102 @@ false negatives, false positives and boundary errors with their bar and beat.
 `--cache` and `--output`. See [Validate the detector](validation.md) for a
 test score to render.
 
+## Tune a score without Dorico
+
+`compare.py render` turns a MusicXML score into WAV files with additive
+synthesis, so a draft can be measured against the recording before any Dorico
+export. It needs no Dorico and takes about 3 s for a four-minute score.
+
+```powershell
+.\.venv\Scripts\python.exe compare.py render draft.musicxml --output runs/name/render
+```
+
+It prints a new `render-XXXX` folder containing:
+
+| File | Contents |
+|---|---|
+| `draft-mix.wav` | All parts mixed |
+| `draft-<part>.wav` | One WAV per part |
+| `draft-<part>-events.csv` | The written notes of that part, for `check` and `--event-map` |
+| `render.json` | Tempo map, end time, gap, file names, note counts, any `measure_problems` |
+
+The part name in a file name is the MusicXML `<part-name>` in lower case, with
+a dash for anything that is not a letter or digit.
+
+`render` reads `score-partwise` MusicXML only: `<divisions>`, `<backup>`,
+`<forward>`, `<chord>`, ties and `<sound tempo>`. Bar and beat come from the
+measure and the time signature. A `score-timewise` file, a file with no notes,
+or an unreadable file is a `Render failed: …` error with exit status 2.
+
+If a measure's voices do not sum to the bar length, `render` prints a warning
+for each such bar and lists it in `render.json` under `measure_problems`. A
+malformed bar shifts every later note, so fix these before reading a report:
+
+```text
+warning: bar 3 sums to 4.5 quarter notes, not 4.0
+```
+
+| Option | Default | Meaning |
+|---|---|---|
+| `--output DIR` | `outputs` | Folder in which the run creates a new render folder. |
+| `--gap SECONDS` | `0.03` | Silence left at the end of each note, so the tracker hears a fresh attack. Must be 0 or more and under 1 s. |
+| `--end SECONDS` | last note end + 0.5 | Length of the render. |
+
+Each note is a steady harmonic tone with a short attack and release. A
+repeated pitch keeps its full length and gets a **level dip** at the boundary
+instead of a gap, because a gap long enough to read as silence would leave a
+short note (a 32nd at 80 BPM is 93 ms) with too little sound to detect. Peaks
+are normalised to 0.5, so level differences against a real recording are
+meaningless; pitch and timing are not.
+
+### The render-and-compare loop
+
+This is how a transcription is tuned before Dorico. Compare **each part with
+its own stem**, never with the mix: the tracker follows one pitch at a time.
+
+```powershell
+# 1. render the score
+.\.venv\Scripts\python.exe compare.py render runs/name/draft.musicxml --output runs/name/render
+# 2. ceiling: does the detector recover the written notes?
+.\.venv\Scripts\python.exe compare.py check <render>/draft-soprano.wav <render>/draft-soprano-events.csv
+# 3. accuracy: the rendered part against its own stem
+.\.venv\Scripts\python.exe compare.py runs/name/stems/vocals.wav <render>/draft-soprano.wav --event-map <render>/draft-soprano-events.csv
+```
+
+Step 2 is the **ceiling**. If the renderer recovers the written notes
+(F1 about 1.0), a low score in step 3 is the transcription's fault. If the
+ceiling is low, the renderer's articulation (`--gap`) is the problem, not the
+score. The pitch, onset and duration rows of `comparison.md` then name the
+bars that are wrong.
+
+### One command for the whole loop
+
+The skill ships `scripts/transcribe.py`, which runs every stage and writes one
+report:
+
+```powershell
+$t = ".agents/skills/dorico-audio-transcription/scripts/transcribe.py"
+$py = ".\venv\Scripts\python.exe"
+& $py $t runs/name --url https://www.youtube.com/watch?v=XXXX   # -> reference.wav
+& $py $t runs/name --separate        # prints the input_id for Unsloth Studio
+& $py $t runs/name --fetch-stems     # stems/ + verify corr ~0.999
+& $py $t runs/name --report both     # analysis, notes, draft, render, compare, report
+```
+
+**Every transcription gets its own run folder, `runs/<name>/`** — one folder
+per recording, named for it. Everything the run produces goes there and
+nowhere else: `reference.wav`, `stems/`, `notes.json`, `draft.musicxml`,
+`render/`, `run.json`, `report.md`/`report.html`. Never put two recordings in
+one folder. `/runs/` is git-ignored.
+
+It writes `runs/name/report.md` and `report.html`. State lives in
+`runs/name/run.json`, so a re-run skips stages already done. `--skip` drops a
+stage, `--force` redoes one, `--include`/`--exclude` select report sections
+(`source,stems,analysis,notes,draft,render,compare,next`) and `--report
+md|html|both` picks the format. See
+[the headless loop](https://github.com/AndyW98/music-ai/blob/main/.agents/skills/dorico-audio-transcription/references/headless-loop.md)
+for every flag.
+
 ## Caching
 
 Analysing a file is the slow part, so the results are stored in `work/cache/`.
@@ -252,4 +348,5 @@ questions. This keeps the conversation short.
 `0` means a report was written. `2` means bad input, for example an invalid
 range or event map, a missing or unreadable file, silence, or no stable notes.
 In that case a one-line `Comparison failed: …` message (`Detector check
-failed: …` for `check`) is printed and no report is written.
+failed: …` for `check`, `Render failed: …` for `render`) is printed and no
+report is written.
