@@ -78,6 +78,10 @@ def main(argv=None):
     score.add_argument("--grid", choices=["auto", "1", "1/2", "1/4", "1/8", "1/3"], default="auto",
                        help="Shortest step in quarters. 1/3 writes eighth-note triplets")
     score.add_argument("--layout", choices=["parts", "piano"], default="parts")
+    score.add_argument("--piano-mode", choices=["faithful", "balanced", "simplified"], default="faithful",
+                       help="Piano notation style: faithful keeps exact durations, balanced trims pedaled tails, simplified keeps one playable voice per hand")
+    score.add_argument("--chords", action="store_true", help="Write recognized chord symbols into the MusicXML score")
+    score.add_argument("--pedal", action="store_true", help="Write estimated sustain pedal markings on piano scores")
     score.add_argument("--reduce", action="store_true", help="Keep one voice per staff")
     score.add_argument("--title")
     score.add_argument("--output", type=Path,
@@ -121,6 +125,21 @@ def main(argv=None):
     ensemble.add_argument("--mode", choices=["faithful", "balanced", "strict"], default="balanced",
                           help="faithful keeps all notes, balanced filters low-confidence errors, strict requires consensus")
     ensemble.add_argument("--min-confidence", type=float, help="Optional explicit confidence cutoff (0..1)")
+    refine = commands.add_parser("refine", help="Iteratively verify and refine a score against original polyphonic audio")
+    refine.add_argument("audio", type=Path, help="Original audio recording")
+    refine.add_argument("performance", type=Path, help="Initial performance.json")
+    refine.add_argument("--max-iterations", type=int, default=3)
+    refine.add_argument("--min-improvement", type=float, default=0.005)
+    refine.add_argument("--qpm", type=float)
+    refine.add_argument("--phase-s", type=float)
+    refine.add_argument("--meter", default="auto")
+    refine.add_argument("--key", default="auto")
+    refine.add_argument("--piano-mode", choices=["faithful", "balanced", "simplified"], default="faithful")
+    refine.add_argument("--chords", action="store_true")
+    refine.add_argument("--pedal", action="store_true")
+    rollback = commands.add_parser("rollback", help="Roll back an active refine revision to an earlier preserved revision")
+    rollback.add_argument("refine_dir", type=Path, help="Refine output directory containing history.json")
+    rollback.add_argument("--to", required=True, dest="revision", help="Target revision name (e.g. revision-000)")
     web = commands.add_parser("web", help="Open the local browser interface")
     web.add_argument("--host", default="127.0.0.1")
     web.add_argument("--port", type=int, default=8765, help="0 picks any free port")
@@ -129,7 +148,7 @@ def main(argv=None):
                      help="Another folder whose files the page may open. Repeatable")
     web.add_argument("--allow-remote", action="store_true",
                      help="Permit a --host that other machines can reach")
-    for command in (doctor, evaluate, benchmark, scores, suite, ensemble):
+    for command in (doctor, evaluate, benchmark, scores, suite, ensemble, refine):
         command.add_argument("--output", type=Path, default=Path("outputs"))
     args = parser.parse_args(argv)
     try:
@@ -164,6 +183,35 @@ def main(argv=None):
                 args.performances, output=args.output, instrument=args.instrument,
                 mode=args.mode, min_confidence=args.min_confidence,
             ))
+            return 0
+        if args.command == "refine":
+            from .correct import refine_score
+            from .score import next_folder
+            folder = next_folder(args.output, prefix="refine-")
+            opts = {
+                "qpm": args.qpm,
+                "phase_s": args.phase_s,
+                "meter": args.meter,
+                "key": args.key,
+                "piano_mode": args.piano_mode,
+                "chords": args.chords,
+                "pedal": args.pedal,
+            }
+            refine_score(
+                args.audio, args.performance, folder,
+                max_iterations=args.max_iterations,
+                min_improvement=args.min_improvement,
+                score_options=opts,
+            )
+            print(folder / "correction-report.md")
+            return 0
+        if args.command == "rollback":
+            from .correct import rollback_revision
+            history = rollback_revision(args.refine_dir, args.revision)
+            print(json.dumps({
+                "active_revision": history["active_revision"],
+                "rollbacks": history["rollbacks"],
+            }, indent=2))
             return 0
         if args.command == "eval-suite":
             from .eval_suite import run_eval_suite

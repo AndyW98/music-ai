@@ -52,12 +52,61 @@ function notesTab(run, signal) {
   const words = run.settings?.words || [];
   const asked = (part) => words.some((word) => part.toLowerCase().includes(word));
   const length = Math.max(run.rows.reduce((most, r) => Math.max(most, r[3]), 0), 0.1);
-  const view = roll(run.rows, run.tracks, length, signal, (time) => sound.sound.play(time));
+
+  // Manual note correction form (creates a brand-new pass, never mutates the original pass).
+  const editStatus = el("div", { "aria-live": "polite" });
+  const editId = el("input", { name: "id", type: "number", step: "1", placeholder: "Click a note or enter ID" });
+  const editPitch = el("input", { name: "pitch", type: "number", min: "0", max: "127", step: "1" });
+  const editStart = el("input", { name: "start_s", type: "number", min: "0", step: "0.01" });
+  const editEnd = el("input", { name: "end_s", type: "number", min: "0", step: "0.01" });
+  const editDelete = el("input", { name: "delete", type: "checkbox" });
+  const editButton = el("button", { type: "submit" }, "Save as new pass");
+  const editForm = el("form", { class: "settings", onsubmit: async (event) => {
+    event.preventDefault();
+    const id = Number(editId.value);
+    if (!Number.isInteger(id)) {
+      editStatus.replaceChildren(fault("Enter or click a note ID first."));
+      return;
+    }
+    editButton.disabled = true;
+    try {
+      const edit = { id };
+      if (editDelete.checked) {
+        edit.delete = true;
+      } else {
+        if (editPitch.value !== "") edit.pitch = Number(editPitch.value);
+        if (editStart.value !== "") edit.start_s = Number(editStart.value);
+        if (editEnd.value !== "") edit.end_s = Number(editEnd.value);
+      }
+      const saved = await post(`/api/runs/${encodeURIComponent(run.run)}/${encodeURIComponent(run.name)}/edit`, { edits: [edit] });
+      editStatus.replaceChildren(el("p", { class: "note" },
+        `Saved ${saved.pass_name} (${saved.edits_applied} edit applied, original ${run.name} preserved). `,
+        el("a", { href: runLink(run.run, saved.pass_name, "score") }, "Score the corrected pass")));
+    } catch (error) { editStatus.replaceChildren(fault(error.message)); }
+    editButton.disabled = false;
+  } },
+  el("div", { class: "row" },
+    field("Note ID", editId),
+    field("Pitch (MIDI 0-127)", editPitch),
+    field("Start (s)", editStart),
+    field("End (s)", editEnd)),
+  el("label", { class: "check" }, editDelete, "Delete this note"),
+  el("p", {}, editButton), editStatus);
+
+  const view = roll(run.rows, run.tracks, length, signal, (time) => sound.sound.play(time), (row) => {
+    editId.value = String(row[0]);
+    editPitch.value = String(row[4]);
+    editStart.value = row[2].toFixed(3);
+    editEnd.value = row[3].toFixed(3);
+    editDelete.checked = false;
+  });
   const played = run.rows.map(([, track, start, end, pitch, velocity]) => ({ start, end, pitch, velocity, drum: drums.has(track) }));
   const sound = listen(played, signal, (time) => view.at(time));
   const original = run.settings?.form?.audio;
   const recording = original ? el("audio", { controls: true, preload: "none", src: fileURL(original), "aria-label": "Original recording" }) : null;
   recording?.addEventListener("error", () => recording.remove());
+
+  const lowConfCount = run.rows.filter((r) => typeof r[6] === "number" && r[6] < 0.70).length;
 
   const place = el("div", {});
   let page = 0;
@@ -66,9 +115,9 @@ function notesTab(run, signal) {
     const pages = Math.max(1, Math.ceil(rows.length / PAGE));
     page = Math.min(Math.max(page, 0), pages - 1);
     const move = (by, text, off) => el("button", { type: "button", class: "quiet", disabled: off, onclick: () => { page += by; showTable(); } }, text);
-    place.replaceChildren(grid(["Id", "Part", "Pitch", "Start", "End", "Velocity"], rows.slice(page * PAGE, (page + 1) * PAGE).map(
-      ([id, track, start, end, pitch, velocity]) => [id, names.get(track), drums.has(track) ? `Drum ${pitch}` : pitchName(pitch),
-        start.toFixed(3), end.toFixed(3), velocity])),
+    place.replaceChildren(grid(["Id", "Part", "Pitch", "Start", "End", "Velocity", "Confidence"], rows.slice(page * PAGE, (page + 1) * PAGE).map(
+      ([id, track, start, end, pitch, velocity, conf]) => [id, names.get(track), drums.has(track) ? `Drum ${pitch}` : pitchName(pitch),
+        start.toFixed(3), end.toFixed(3), velocity, typeof conf === "number" ? `${Math.round(conf * 100)}%` : "100%"])),
     el("div", { class: "row" }, move(-1, "Previous", page === 0), el("span", {}, `Page ${page + 1} of ${pages}`), move(1, "Next", page >= pages - 1)));
   }
   showTable();
@@ -83,7 +132,10 @@ function notesTab(run, signal) {
 
   const f = run.facts, o = f.original;
   return [ownScore(run, signal),
-    el("section", {}, el("div", { class: "row" }, sound.button, recording), view.node),
+    el("section", {}, el("div", { class: "row" }, sound.button, recording),
+      lowConfCount ? el("p", { class: "note" }, `${count(lowConfCount, "note")} outlined in amber had lower confidence (< 70%). Click any note on the roll to inspect or correct it.`) : null,
+      view.node),
+    el("details", {}, el("summary", {}, "Correct a note (preserves original pass)"), editForm),
     el("section", {}, el("h2", {}, "Parts"), words.length && run.tracks.length > 1 && !run.tracks.some((t) => asked(t.part))
       ? el("p", { class: "note" }, "No part carries the name of an instrument you ticked.") : null, parts),
     el("details", {}, el("summary", {}, "All notes"), place),
@@ -103,13 +155,69 @@ function readCSV(text) {
     .map((m) => m[1].replace(/^"|"$/g, "").replaceAll('""', '"')));
 }
 
-/** One written score: page, checks by ear, sound and files. */
-async function showScore(score, signal, reuse) {
+/** One written score: page, checks by ear, measure looping, confidence highlights, and files. */
+async function showScore(score, run, signal, reuse, tryTempo) {
   const file = (end) => score.files.find((f) => f.name === end);
   if (score.error) return [fault(score.error), fileLinks(score.files)];
   const rows = readCSV(await fileText(file("events.csv").path));
   const at = Object.fromEntries(rows[0].map((h, i) => [h, i]));
-  const notes = rows.slice(1).map((r) => ({ start: Number(r[at.time_s]), end: Number(r[at.time_s]) + Number(r[at.duration_s]), pitch: Number(r[at.pitch]), velocity: 80 }));
+  const notes = rows.slice(1).map((r) => ({
+    start: Number(r[at.time_s]),
+    end: Number(r[at.time_s]) + Number(r[at.duration_s]),
+    pitch: Number(r[at.pitch]),
+    bar: at.bar !== undefined ? Number(r[at.bar]) : 1,
+    velocity: 80,
+  }));
+
+  // Compute time bounds for each bar so musicians can loop any measure range cleanly.
+  const barSpans = new Map();
+  for (const n of notes) {
+    const cur = barSpans.get(n.bar) || { start: n.start, end: n.end };
+    cur.start = Math.min(cur.start, n.start);
+    cur.end = Math.max(cur.end, n.end);
+    barSpans.set(n.bar, cur);
+  }
+  const barNumbers = [...barSpans.keys()].sort((a, b) => a - b);
+  const firstBar = barNumbers[0] ?? 1;
+  const lastBar = barNumbers[barNumbers.length - 1] ?? (score.bars || 1);
+
+  const scorePlayer = listen(notes, signal, () => {});
+  const original = run.settings?.form?.audio;
+  const recording = original ? el("audio", { controls: true, preload: "none", src: fileURL(original), "aria-label": "Original recording" }) : null;
+  recording?.addEventListener("error", () => recording.remove());
+
+  const loopFrom = el("input", { type: "number", min: String(firstBar), max: String(lastBar), value: String(firstBar), "aria-label": "Loop start measure" });
+  const loopTo = el("input", { type: "number", min: String(firstBar), max: String(lastBar), value: String(Math.min(lastBar, firstBar + 1)), "aria-label": "Loop end measure" });
+  function startLoop(aBar, bBar) {
+    const lo = Math.min(aBar, bBar), hi = Math.max(aBar, bBar);
+    loopFrom.value = String(lo);
+    loopTo.value = String(hi);
+    const barsIn = barNumbers.filter((b) => b >= lo && b <= hi);
+    if (!barsIn.length) return;
+    const t0 = barSpans.get(barsIn[0]).start;
+    const t1 = Math.max(t0 + 0.4, barSpans.get(barsIn[barsIn.length - 1]).end);
+    scorePlayer.sound.play(t0, t1, true);
+  }
+  const loopBtn = el("button", { type: "button", class: "quiet", onclick: () => startLoop(Number(loopFrom.value), Number(loopTo.value)) }, "Loop measures");
+
+  // Highlight uncertain measures (confidence < 0.75) with one-click loop buttons.
+  const uncertainBars = (score.measure_confidence || []).filter((m) => typeof m.confidence === "number" && m.confidence < 0.75);
+  const uncertainSection = uncertainBars.length ? el("section", { class: "own" },
+    el("h3", {}, "Measures to double-check"),
+    el("p", { class: "note" }, "Click a measure to loop its written playback and compare against the recording."),
+    el("div", { class: "row" }, uncertainBars.slice(0, 12).map((m) =>
+      el("button", { type: "button", class: "quiet", onclick: () => startLoop(m.bar, m.bar) },
+        `Bar ${m.bar} (${Math.round(m.confidence * 100)}%)`)))) : null;
+
+  // Alternative rhythm interpretations (half-time / double-time / alternate tempo candidates).
+  const altTempos = (score.tempo_candidates || [])
+    .filter((c) => typeof c.qpm === "number" && Math.abs(c.qpm - score.qpm) >= 2.0)
+    .slice(0, 4);
+  const rhythmAltSection = altTempos.length ? el("div", { class: "row" },
+    el("span", { class: "note" }, "Alternative tempo interpretations:"),
+    altTempos.map((c) => el("button", { type: "button", class: "quiet", onclick: () => tryTempo(c.qpm) },
+      `Try ${Math.round(c.qpm * 10) / 10} BPM`))) : null;
+
   const pdf = file("score.pdf");
   const lazy = (title, make) => {
     const node = el("details", {}, el("summary", {}, title));
@@ -123,7 +231,10 @@ async function showScore(score, signal, reuse) {
   return [
     score.review.length ? el("section", { class: "own" }, el("h3", {}, "Check by ear"), el("ul", {}, score.review.map((r) => el("li", {}, r))),
       el("button", { type: "button", class: "quiet", onclick: reuse }, "Copy these estimates into the form")) : null,
-    el("div", { class: "row" }, listen(notes, signal, () => {}).button),
+    uncertainSection,
+    rhythmAltSection,
+    el("div", { class: "row" }, scorePlayer.button, recording),
+    el("div", { class: "row" }, field("Loop from bar", loopFrom), field("to bar", loopTo), loopBtn),
     pdf ? el("iframe", { class: "pdf", src: fileURL(pdf.path), title: `Pages of ${score.name}` }) : null,
     fileLinks(score.files),
     lazy("Report", async () => markdown(await fileText(file("report.md").path), true)),
@@ -148,8 +259,37 @@ async function scoreTab(run, query, signal) {
   const known = run.settings?.score || {};
   const input = (name, hint, type = "text") => el("input", { name, type, step: type === "number" ? "any" : null, placeholder: hint ?? "Estimated", autocomplete: "off" });
   const place = el("div", { "aria-live": "polite" }), shown = el("div", {});
+  const refinePlace = el("div", { "aria-live": "polite" });
   const button = el("button", { type: "submit" }, "Write the score");
   const layout = known.layout || (run.engine === "rubato" ? "piano" : "parts");
+  const originalAudio = run.settings?.form?.audio || null;
+  const refineBtn = originalAudio ? el("button", { type: "button", class: "quiet", onclick: async () => {
+    refineBtn.disabled = true;
+    try {
+      const vals = formData(form);
+      const job = await follow((await post("/api/refine", {
+        audio: originalAudio,
+        performance,
+        qpm: vals.qpm || undefined,
+        phase_s: vals.phase_s || undefined,
+        meter: vals.meter || undefined,
+        key: vals.key || undefined,
+        piano_mode: vals.piano_mode || "faithful",
+        chords: vals.chords === true,
+        pedal: vals.pedal === true,
+      })).id, refinePlace, signal);
+      if (job?.state === "done") {
+        const rep = job.files?.find((f) => f.name === "correction-report.md");
+        refinePlace.replaceChildren(
+          el("h3", {}, "Automatic polyphonic verification & refinement"),
+          rep ? markdown(await fileText(rep.path), true) : null,
+          job.files ? fileLinks(job.files) : null,
+        );
+      }
+    } catch (error) { refinePlace.replaceChildren(fault(error.message)); }
+    refineBtn.disabled = false;
+  } }, "Auto-refine against recording") : null;
+
   const form = el("form", { class: "settings", onsubmit: async (event) => {
     event.preventDefault();
     button.disabled = true;
@@ -175,12 +315,16 @@ async function scoreTab(run, query, signal) {
     field("Tempo changes", select("tempo", [["auto", "Follow when it fits better"], ["follow", "Always follow"], ["steady", "Keep one tempo"]])),
     field("Beat analysis", select("beat_tracker", [["auto", "Audio + MIDI (default)"], ["dsp", "Audio DSP"], ["midi", "Notes only"], ["beat-this", "Beat This! (if installed)"]])),
     field("Automatic quantization", select("quantizer", [["context", "Use nearby notes"], ["legacy", "Legacy rounding"]])),
+    field("Piano readability", select("piano_mode", [["faithful", "Faithful (exact sounding)"], ["balanced", "Balanced (pedal-trimmed)"], ["simplified", "Simplified (playable spans)"]])),
     field("Shortest note", select("grid", [["auto", "Estimated"], ["1", "Quarter"], ["1/2", "Eighth"], ["1/4", "Sixteenth"], ["1/8", "Thirty-second"], ["1/3", "Eighth triplet"]])),
     field("Pickup, in quarters", input("pickup_q")),
     field("PDF time limit, in seconds", input("engrave_timeout", "120", "number"))),
   field("Tapped beats, CSV", filePick("beats", uploads.filter((f) => f.name.endsWith(".csv")), null, true), "For sudden tempo changes and pauses. One time_s per quarter note, optional downbeat 0 or 1."),
-  el("label", { class: "check" }, el("input", { type: "checkbox", name: "reduce" }), "Simplify to one voice per staff")),
-  el("p", {}, button));
+  el("div", { class: "row" },
+    el("label", { class: "check" }, el("input", { type: "checkbox", name: "chords" }), "Show chord symbols"),
+    el("label", { class: "check" }, el("input", { type: "checkbox", name: "pedal" }), "Mark sustain pedal"),
+    el("label", { class: "check" }, el("input", { type: "checkbox", name: "reduce" }), "Simplify to one voice per staff"))),
+  el("div", { class: "row" }, button, refineBtn));
 
   const picker = el("div", { class: "tabs small" });
   async function open(name) {
@@ -196,11 +340,17 @@ async function scoreTab(run, query, signal) {
       form.scrollIntoView();
       f.qpm.focus({ preventScroll: true });
     };
-    shown.replaceChildren(...[el("h2", {}, score.name), el("p", { class: "facts" }, scoreFacts(score)), await showScore(score, signal, reuse)].flat(Infinity).filter(Boolean));
+    const tryTempo = (bpm) => {
+      const f = form.elements;
+      f.qpm.value = Math.round(bpm * 100) / 100;
+      form.scrollIntoView();
+      f.qpm.focus({ preventScroll: true });
+    };
+    shown.replaceChildren(...[el("h2", {}, score.name), el("p", { class: "facts" }, scoreFacts(score)), await showScore(score, run, signal, reuse, tryTempo)].flat(Infinity).filter(Boolean));
   }
   if (last || scores.length) await open(query.get("score") || scores[0].name);
   return [run.files.some((f) => f.name === "rubato.musicxml") ? el("p", { class: "note" }, "Rubato already wrote a score for this run. ",
     el("a", { href: runLink(run.run, run.name) }, "See it with the notes")) : null,
-  el("section", {}, el("h2", {}, "Write a score"), lead("Leave a box alone to let Scoreflow estimate it."), form, place),
+  el("section", {}, el("h2", {}, "Write a score"), lead("Leave a box alone to let Scoreflow estimate it."), form, place, refinePlace),
   el("section", {}, picker, shown)];
 }

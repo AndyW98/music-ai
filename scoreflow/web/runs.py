@@ -58,8 +58,15 @@ class Runs:
             data = read_json(folder / "score.json")
             rhythm = data["rhythm"]
             found |= {name: rhythm.get(name) for name in
-                      ("qpm", "phase_s", "meter", "key", "pickup_q", "bars", "tempo_followed")}
-            found |= dict(title=data.get("title"), review=data.get("review") or [])
+                      ("qpm", "phase_s", "meter", "key", "pickup_q", "bars", "tempo_followed",
+                       "confidence", "tempo_candidates")}
+            found |= dict(
+                title=data.get("title"),
+                review=data.get("review") or [],
+                measure_confidence=data.get("measure_confidence") or [],
+                harmony=data.get("harmony"),
+                piano=data.get("piano"),
+            )
         except (OSError, ValueError, KeyError, TypeError, AttributeError) as exc:
             found["error"] = f"score.json is missing or damaged ({exc})"
         return found
@@ -75,7 +82,7 @@ class Runs:
         return found
 
     def detail(self, folder):
-        """One pass with its notes as [id, track, start, end, pitch, velocity] rows."""
+        """One pass with its notes as [id, track, start, end, pitch, velocity, confidence] rows."""
         found = self.one_pass(folder)
         if "error" in found:
             return found
@@ -95,7 +102,8 @@ class Runs:
                                           "separation")}
         return found | dict(facts=facts, info=plain, tracks=sorted(tracks.values(), key=lambda t: t["track"]),
                             rows=[[n["id"], n["track"], round(n["start_s"], 4), round(n["end_s"], 4),
-                                   n["pitch"], n["velocity"]] for n in data["notes"]])
+                                   n["pitch"], n["velocity"],
+                                   round(float(n.get("confidence", 1.0)), 3)] for n in data["notes"]])
 
     def outputs(self):
         """Report folders under outputs/, newest first."""

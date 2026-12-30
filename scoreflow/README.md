@@ -177,7 +177,34 @@ files stay, the report says why and the exit status is 2.
 
 The report ends with a list to check by ear, such as a close second key or
 tempo, attacks moved more than 50 ms and chords wider than a tenth in one hand.
-The same list is `review` in `score.json`.
+The same list is `review` in `score.json`, alongside per-measure confidence
+scores (`measure_confidence`), detected harmony (`harmony`), and piano analysis
+(`piano`).
+
+Piano and engraving options on `score`:
+
+- `--piano-mode faithful|balanced|simplified`: `faithful` keeps exact sounding
+  durations (default), `balanced` trims pedal-sustained arpeggio tails back to
+  next-attack boundaries while keeping bass anchors, and `simplified` enforces
+  playable hand spans (≤ 14 semitones) and single-voice chords per staff.
+- `--chords`: emit detected MusicXML 4.0 `<harmony>` chord symbols (with inversions).
+- `--pedal`: emit estimated `<pedal>` sustain markings split cleanly on harmonic changes.
+
+## Polyphonic verification and automatic correction
+
+```powershell
+python -m scoreflow refine take.wav runs/take-det/pass-001/performance.json --qpm 120 --meter 4/4
+python -m scoreflow rollback outputs/refine-001 --to revision-000
+```
+
+`refine` scores the baseline performance, renders the MusicXML headlessly,
+compares it against the original recording using an 84-bin semitone spectrogram
+and 12-bin chroma similarity, proposes conservative corrections (octave repair,
+phantom pruning, strong missing-fundamental recovery), and retains a change only
+when it strictly improves the independent polyphonic verification score. Every
+revision is preserved in its own `revision-NNN/` directory alongside
+`history.json` and `correction-report.md`, and `rollback` switches the active
+revision back without deleting later revisions or modifying the original files.
 
 Current limits:
 

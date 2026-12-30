@@ -185,6 +185,123 @@ class Server(ThreadingHTTPServer):
             raise Problem(404, "No such run")
         return self.runs.detail(folder) | dict(run=name, settings=self.run_settings.data.get(name))
 
+    def edit_pass(self, name, number, form):
+        """Apply manual note corrections into a brand new immutable pass-NNN folder."""
+        run_dir = self.root / "runs" / name
+        src_dir = run_dir / number
+        if not re.fullmatch(commands.RUN_NAME, name) or not re.fullmatch(r"pass-\d+", number) \
+                or not (src_dir / "performance.json").is_file():
+            raise Problem(404, "No such run")
+        edits = form.get("edits")
+        additions = form.get("add") or []
+        if not isinstance(edits, list) or not isinstance(additions, list):
+            raise Problem(400, "Pass lists for edits and add")
+        if not edits and not additions:
+            raise Problem(400, "Provide at least one edit or note to add")
+        data = json.loads((src_dir / "performance.json").read_text(encoding="utf-8"))
+        notes = [dict(n) for n in data.get("notes", [])]
+        by_id = {int(n["id"]): n for n in notes}
+        deleted = set()
+        applied = 0
+        for item in edits:
+            if not isinstance(item, dict) or "id" not in item:
+                raise Problem(400, "Each edit must include a note id")
+            try:
+                nid = int(item["id"])
+            except (TypeError, ValueError) as exc:
+                raise Problem(400, "Note id must be an integer") from exc
+            if nid not in by_id:
+                raise Problem(404, f"Unknown note id {nid}")
+            if item.get("delete") is True:
+                deleted.add(nid)
+                applied += 1
+                continue
+            target = by_id[nid]
+            for field, lo, hi, cast in (
+                ("pitch", 0, 127, int),
+                ("velocity", 1, 127, int),
+            ):
+                if field in item and item[field] is not None:
+                    try:
+                        val = cast(item[field])
+                    except (TypeError, ValueError) as exc:
+                        raise Problem(400, f"{field} must be a number") from exc
+                    if not (lo <= val <= hi):
+                        raise Problem(400, f"{field} must be between {lo} and {hi}")
+                    target[field] = val
+            start_s = target["start_s"]
+            end_s = target["end_s"]
+            if "start_s" in item and item["start_s"] is not None:
+                try:
+                    start_s = float(item["start_s"])
+                except (TypeError, ValueError) as exc:
+                    raise Problem(400, "start_s must be a number") from exc
+            if "end_s" in item and item["end_s"] is not None:
+                try:
+                    end_s = float(item["end_s"])
+                except (TypeError, ValueError) as exc:
+                    raise Problem(400, "end_s must be a number") from exc
+            if not (start_s >= 0 and end_s > start_s):
+                raise Problem(400, "Note end must be greater than start (>= 0)")
+            target["start_s"] = round(start_s, 4)
+            target["end_s"] = round(end_s, 4)
+            target["confidence"] = 1.0  # user-verified note
+            applied += 1
+
+        kept = [n for n in notes if int(n["id"]) not in deleted]
+        next_id = max((int(n["id"]) for n in notes), default=0) + 1
+        default_part = notes[0]["part"] if notes else "Piano"
+        default_track = notes[0]["track"] if notes else 0
+        for item in additions:
+            if not isinstance(item, dict):
+                raise Problem(400, "Each added note must be an object")
+            try:
+                pitch = int(item["pitch"])
+                start_s = float(item["start_s"])
+                end_s = float(item["end_s"])
+                velocity = int(item.get("velocity", 80))
+                track = int(item.get("track", default_track))
+            except (KeyError, TypeError, ValueError) as exc:
+                raise Problem(400, "Added note needs pitch, start_s and end_s") from exc
+            if not (0 <= pitch <= 127 and 1 <= velocity <= 127 and start_s >= 0 and end_s > start_s):
+                raise Problem(400, "Added note values out of range")
+            part = str(item.get("part") or default_part)[:100]
+            kept.append({
+                "id": next_id,
+                "track": track,
+                "part": part,
+                "is_drum": bool(item.get("is_drum", False)),
+                "start_s": round(start_s, 4),
+                "end_s": round(end_s, 4),
+                "pitch": pitch,
+                "velocity": velocity,
+                "confidence": 1.0,
+            })
+            next_id += 1
+            applied += 1
+
+        kept.sort(key=lambda n: (n["start_s"], n["pitch"], n["id"]))
+        with self.start_lock:
+            existing = sorted(
+                int(p.name.split("-")[1])
+                for p in run_dir.iterdir()
+                if p.is_dir() and re.fullmatch(r"pass-\d+", p.name)
+            )
+            new_pass = f"pass-{(existing[-1] if existing else 0) + 1:03d}"
+            dst_dir = run_dir / new_pass
+            dst_dir.mkdir(parents=True, exist_ok=False)
+            new_data = dict(data)
+            new_data["notes"] = kept
+            info = dict(data.get("info") if isinstance(data.get("info"), dict) else {})
+            info["edited_from"] = number
+            info["manual_edits"] = applied
+            new_data["info"] = info
+            (dst_dir / "performance.json").write_text(
+                json.dumps(new_data, indent=2), encoding="utf-8"
+            )
+        return dict(run=name, pass_name=new_pass, edited_from=number, edits_applied=applied,
+                    notes=len(kept), path=self.relative(dst_dir / "performance.json"))
+
     def free_name(self, name, taken):
         """The next name that no folder or waiting job uses."""
         base, _, tail = name.rpartition("-")
@@ -363,6 +480,8 @@ class Handler(BaseHTTPRequestHandler):
             if not server.jobs.cancel(job):
                 raise Problem(409, "This job has already ended")
             self.reply(server.job_view(job))
+        elif match := re.fullmatch(r"/api/runs/([^/]+)/([^/]+)/edit", path):
+            self.reply(server.edit_pass(unquote(match[1]), match[2], form))
         elif path.removeprefix("/api/") in commands.BUILD and path.startswith("/api/"):
             self.reply(server.start(path.removeprefix("/api/"), form))
         else:

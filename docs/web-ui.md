@@ -43,12 +43,20 @@ Ctrl+C there to stop the server, which also cancels unfinished work.
    the instruments first, as described below.
 3. **Activity** follows the work. You can leave the page while it runs, or cancel
    it. Transcriptions run one at a time.
-4. The run's **Notes** show a piano roll, the parts and every note. "Listen to the
-   notes" plays them with simple tones. A Rubato run also offers Rubato's own
-   score, which is the better starting point for solo piano.
-5. The run's **Score** writes MusicXML, MIDI and a PDF. Read "Check by ear"
-   first. "Copy these estimates into the form" lets you correct the tempo, first
-   downbeat, meter or key and write another score. Earlier scores are kept.
+4. The run's **Notes** show a piano roll with note-level confidence shading
+   (lower-confidence notes outlined in amber), the parts and every note.
+   "Listen to the notes" plays them with simple tones alongside the original
+   recording. Clicking a note fills the **Correct a note** form so you can fix
+   a pitch, timing or remove a phantom note; saving writes a brand-new pass
+   while leaving the original pass untouched. A Rubato run also offers Rubato's
+   own score, which is the better starting point for solo piano.
+5. The run's **Score** writes MusicXML, MIDI and a PDF, with options for piano
+   readability (`faithful`, `balanced`, `simplified`), chord symbols, sustain
+   pedal markings and beat analysis. Read "Check by ear" and **Measures to
+   double-check** first: click any flagged measure (or choose a bar range) to
+   loop its playback alongside the original recording, try one-click
+   alternative tempo interpretations, or run **Auto-refine against recording**
+   for polyphonic spectrogram verification. Earlier scores and passes are kept.
 
 **Accuracy** compares results with notes or scores you know are right. **Runs**
 and **Reports** list everything made so far, including from the terminal.
@@ -115,6 +123,6 @@ connection is not encrypted. Do that only on a network you trust.
 
 ## What it cannot do
 
-It does not write lyrics, chord symbols, guitar tabs, drum notation or
-simplified arrangements, and it does not edit scores. Meters are limited to 2/4,
-3/4, 4/4 and 6/8.
+It does not write lyrics, guitar tabs or drum notation, and it is not a full
+WYSIWYG engraving editor (use MuseScore or Dorico for final page layout). Meters
+are limited to 2/4, 3/4, 4/4 and 6/8.
