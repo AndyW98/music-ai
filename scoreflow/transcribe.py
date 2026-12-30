@@ -130,9 +130,17 @@ def run(audio, folder, infer, engine, metadata):
     elapsed = time.perf_counter() - start
     files = info.pop("files", {})
     midi, events = performance(tracks)
+    audio_rhythm = None
+    try:
+        from .audio_rhythm import analyze_audio
+        audio_rhythm = analyze_audio(audio)
+    except (OSError, ValueError):
+        audio_rhythm = None
     data = dict(dict(engine=engine, source=audio.name, sha256=fingerprint, duration_s=source.duration,
                 rate=source.samplerate, inference_s=elapsed, peak_process_bytes=peak_memory(),
                 notes=events, info=info), **metadata)
+    if audio_rhythm is not None:
+        data["audio_rhythm"] = audio_rhythm
     if measured:
         data["peak_cuda_bytes"] = torch.cuda.max_memory_allocated()
     folder.mkdir(parents=True, exist_ok=False)

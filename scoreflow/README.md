@@ -128,17 +128,29 @@ Use `evaluate` on a performance JSON file for the detailed labeled report.
 
 ```powershell
 python -m scoreflow score runs/take-det/pass-001/performance.json
+python -m scoreflow score runs/take-det/pass-001/performance.json --audio take.wav --beat-tracker auto
 python -m scoreflow score runs/take-det/pass-001/performance.json --layout piano --qpm 96 --phase-s 0.12 --meter 4/4 --key "D minor"
 ```
 
-Score reads the saved notes and runs no model. Each call makes a new
+Score reads the saved notes and runs no transcription model. Each call makes a new
 `score-NNN` folder beside the performance, or under `--output`, and prints the
 path of its `report.md`. The folder holds:
 
 - `score.musicxml` and `score.mid`, written from the same quantized notes
 - `events.csv`, which gives each written note its bar, beat, voice and the ids
   of the performed notes behind it. Its times follow the score's tempo
-- `score.json`, with the options, rhythm estimates and performance hash
+- `score.json`, with the options, rhythm estimates, confidence scores and performance hash
+
+`transcribe` automatically runs audio-based rhythmic analysis (SuperFlux onset
+strength, bass flux, 6D Tonnetz harmonic change detection, hybrid Fourier +
+autocorrelation tempograms, Predominant Local Pulse and dynamic programming beat
+tracking) and stores a compact `audio_rhythm` summary in `performance.json`.
+You can also pass `--audio PATH` directly to `score`, or inspect an audio file
+alone with `python -m scoreflow rhythm take.wav`. `--beat-tracker` selects
+`auto` (audio + MIDI fusion, default), `dsp` (audio DSP), `midi` (ignore audio),
+or `beat-this` (optional neural beat/downbeat tracker if `beat_this` is installed
+locally). Manual overrides (`--qpm`, `--phase-s`, `--meter`, `--key`, `--pickup-q`,
+`--beats`, `--tempo steady`) always take precedence.
 
 Tempo changes are followed when that clearly fits better than one steady tempo.
 The score, its MIDI and `events.csv` then change speed bar by bar, and the report
@@ -148,7 +160,8 @@ and `--tempo follow` always tracks. You can also tap the beats yourself and pass
 and an optional `downbeat` column of 0 and 1.
 
 Tempo, first beat, meter, key, pickup and grid are estimated unless given. The
-report marks which is which and lists other tempo candidates. Use `--phase-s`
+report marks which is which, lists other tempo candidates, and prints calibrated
+confidence percentages for tempo, meter, downbeat and key. Use `--phase-s`
 for the time in seconds of the first downbeat after any pickup, and `--pickup-q` for a
 pickup length in quarters. `--layout piano` splits the hands at a pitch that
 moves with the music. In the other layout, a part gets two staves when at least
@@ -261,3 +274,26 @@ Each run prints the Markdown path in a fresh folder under `outputs/` or
 `--output PATH`. JSON alongside it preserves full precision and event counts.
 Exit status 2 indicates an input or required check failure. Run the controls
 with `.\.venv\Scripts\python.exe -m pytest tests/scoreflow`.
+
+## Multi-model ensemble and real-world evaluation
+
+See [research findings and benchmarking](research-and-benchmarks.md) for the
+dataset catalog, licensing details and MIR literature references.
+
+```powershell
+python -m scoreflow ensemble runs/take-basic/pass-001/performance.json runs/take-det/pass-001/performance.json --instrument piano --mode balanced
+python -m scoreflow datasets
+python -m scoreflow datasets --build asap --source D:\Datasets\asap-dataset --require-audio --manifest-out work\asap.json
+python -m scoreflow eval-suite work\asap.json --split dev --beat-tracker auto
+```
+
+`ensemble` combines two or more saved `performance.json` runs over the same
+audio SHA-256 into a confidence-scored `performance.json` and `performance.mid`,
+flagging suspected octave/overtone errors and cross-track leakage duplicates
+while preserving rapid repeated notes and retaining uncertain notes for review.
+
+`eval-suite` runs reproducible `dev` and `held_out` evaluations (enforcing zero
+composition overlap between splits) and reports pitch/onset/offset F1, missing
+and phantom notes, octave error rate, beat/downbeat F1, tempo and meter
+accuracy, written rhythm/duration/bar-position/staff/spelling accuracy,
+estimated edits per 100 notes, runtime and peak memory.

@@ -20,7 +20,9 @@ positions, so the table reports meter separately for automatic runs.
 | Development set, 1,357 notes, automatic before these meter changes | 55.02% | 44.02% | 41.29% | 8/18 |
 | Development set, automatic after changes | 92.11% | 86.37% | 86.00% | 17/18 |
 | Second seed, 1,350 notes, automatic | 91.50% | 86.30% | 85.93% | 17/18 |
-| Second seed, same notes with equal velocities | 65.53% | 54.47% | 48.91% | 9/18 |
+| Second seed, equal velocities (previous MIDI-only baseline) | 65.53% | 54.47% | 48.91% | 9/18 |
+| Second seed, equal velocities (improved MIDI structural + multi-tempo) | 87.38% | 81.14% | 70.01% | 14/18 |
+| Second seed, equal velocities + synthesized audio DSP fusion (`tests/audio_rhythm_benchmark.py`) | 81.95% | 73.92% | 68.50% | 13/18 |
 | Second seed, supplied tempo, meter and first beat, steady tempo | 98.41% | 96.48% | 96.48% | Supplied |
 | Second seed, same supplied settings with legacy rounding | 99.37% | 95.52% | 95.52% | Supplied |
 
@@ -28,9 +30,12 @@ The historical row used the previous timing estimator and contextual quantizer.
 The legacy switch only changes quantization. Seed 904 uses the same generator
 as development seed 381, so it tests different examples under similar assumptions.
 The drills supply the pitches directly. They cannot establish audio recognition
-accuracy, hand assignment, spelling, or ease of sight-reading. To evaluate real
-recordings, pair each with an independently reviewed score, use `compare-scores`,
-and have a player check the exported pages for awkward phrasing and layout.
+accuracy, hand assignment, spelling, or ease of sight-reading. For audio-only
+synthetic progressions (9 pieces across 4/4, 3/4 and 6/8 at 76, 100 and 132 BPM),
+run `python -m tests.audio_rhythm_benchmark` (audio-only DSP achieves 89.95%
+beat F1, 87.72% downbeat F1, 7/9 exact tempo, 8/9 meter). To evaluate real
+recordings, pair each with an independently reviewed score, use `eval-suite` or
+`compare-scores`, and see [research and real-world benchmarking](research-and-benchmarks.md).
 
 ## How the notation rules apply
 

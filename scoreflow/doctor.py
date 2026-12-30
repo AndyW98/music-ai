@@ -35,7 +35,7 @@ def inspect_environment(device, models_dir):
             versions[module] = metadata.version(module)
         except (ImportError, OSError, ValueError, RuntimeError) as exc:
             errors.append(f"{module} failed to load ({exc})")
-    for package in ("torch", "basic-pitch", "onnxruntime", "dettato"):
+    for package in ("torch", "basic-pitch", "onnxruntime", "dettato", "beat_this"):
         try:
             versions[package] = metadata.version(package)
         except metadata.PackageNotFoundError:

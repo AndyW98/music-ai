@@ -64,6 +64,10 @@ def main(argv=None):
                        help="follow tracks tempo changes. auto does so only when it fits clearly better")
     score.add_argument("--beats", type=Path,
                        help="CSV of quarter-note beats (time_s, optional downbeat 0 or 1)")
+    score.add_argument("--audio", type=Path,
+                       help="Audio recording for spectral-flux, tempogram and harmonic-change beat/downbeat analysis")
+    score.add_argument("--beat-tracker", choices=["auto", "dsp", "beat-this", "midi"], default="auto",
+                       help="Rhythm analysis backend: auto fuses audio+MIDI, dsp uses audio DSP, beat-this uses optional neural tracker, midi ignores audio")
     score.add_argument("--phase-s", type=float,
                        help="Time in seconds of the first beat of the first full bar")
     score.add_argument("--meter", choices=["2/4", "3/4", "4/4", "6/8"])
@@ -81,6 +85,15 @@ def main(argv=None):
     score.add_argument("--engrave", choices=["none", "pdf"], default="none")
     score.add_argument("--musescore", type=Path, help="MuseScore executable for --engrave pdf")
     score.add_argument("--engrave-timeout", type=float, default=120, metavar="SECONDS")
+    rhythm_cmd = commands.add_parser("rhythm", help="Estimate tempo, beats, meter, downbeats and swing from audio")
+    rhythm_cmd.add_argument("audio", type=Path)
+    rhythm_cmd.add_argument("--start-s", type=float, default=0.)
+    rhythm_cmd.add_argument("--end-s", type=float)
+    rhythm_cmd.add_argument("--qpm", type=float, help="Optional known tempo in quarter notes per minute")
+    rhythm_cmd.add_argument("--phase-s", type=float, help="Optional known first downbeat in seconds")
+    rhythm_cmd.add_argument("--meter", choices=["2/4", "3/4", "4/4", "6/8"])
+    rhythm_cmd.add_argument("--tempo", choices=["auto", "steady", "follow"], default="auto")
+    rhythm_cmd.add_argument("--beat-tracker", choices=["dsp", "beat-this"], default="dsp")
     engrave = commands.add_parser("engrave", help="Make a PDF from an existing MusicXML score")
     engrave.add_argument("score", type=Path)
     engrave.add_argument("--musescore", type=Path)
@@ -90,6 +103,24 @@ def main(argv=None):
     scores = commands.add_parser("compare-scores", help="Compare MusicXML scores with a correct one")
     scores.add_argument("scores", nargs="+", type=Path)
     scores.add_argument("--truth", required=True, type=Path)
+    suite = commands.add_parser("eval-suite", help="Run reproducible dev/held-out evaluation over a dataset manifest")
+    suite.add_argument("manifest", type=Path, help="JSON manifest with dev and held_out entries")
+    suite.add_argument("--split", choices=["all", "dev", "held_out"], default="all")
+    suite.add_argument("--beat-tracker", choices=["auto", "dsp", "beat-this", "midi"], default="auto")
+    suite.add_argument("--quantizer", choices=["context", "legacy"], default="context")
+    datasets = commands.add_parser("datasets", help="List supported real-world benchmark datasets or build a local manifest")
+    datasets.add_argument("--build", choices=["asap", "maestro", "slakh"],
+                          help="Build a dev/held_out manifest from an existing local dataset folder")
+    datasets.add_argument("--source", type=Path, help="Local dataset root directory for --build")
+    datasets.add_argument("--manifest-out", type=Path, help="Destination path for generated manifest JSON")
+    datasets.add_argument("--max-entries", type=int, help="Optional cap on entries (or per split)")
+    datasets.add_argument("--require-audio", action="store_true", help="For ASAP: include only performances with audio")
+    ensemble = commands.add_parser("ensemble", help="Combine multiple performance JSON runs with confidence scoring")
+    ensemble.add_argument("performances", nargs="+", type=Path, help="Two or more performance.json files for the same audio")
+    ensemble.add_argument("--instrument", choices=["general", "piano", "vocals", "drums"], default="general")
+    ensemble.add_argument("--mode", choices=["faithful", "balanced", "strict"], default="balanced",
+                          help="faithful keeps all notes, balanced filters low-confidence errors, strict requires consensus")
+    ensemble.add_argument("--min-confidence", type=float, help="Optional explicit confidence cutoff (0..1)")
     web = commands.add_parser("web", help="Open the local browser interface")
     web.add_argument("--host", default="127.0.0.1")
     web.add_argument("--port", type=int, default=8765, help="0 picks any free port")
@@ -98,7 +129,7 @@ def main(argv=None):
                      help="Another folder whose files the page may open. Repeatable")
     web.add_argument("--allow-remote", action="store_true",
                      help="Permit a --host that other machines can reach")
-    for command in (doctor, evaluate, benchmark, scores):
+    for command in (doctor, evaluate, benchmark, scores, suite, ensemble):
         command.add_argument("--output", type=Path, default=Path("outputs"))
     args = parser.parse_args(argv)
     try:
@@ -126,6 +157,54 @@ def main(argv=None):
         if args.command == "compare-scores":
             from .scorediff import write_comparison
             print(write_comparison(args.scores, args.truth, args.output))
+            return 0
+        if args.command == "ensemble":
+            from .ensemble import write_ensemble
+            print(write_ensemble(
+                args.performances, output=args.output, instrument=args.instrument,
+                mode=args.mode, min_confidence=args.min_confidence,
+            ))
+            return 0
+        if args.command == "eval-suite":
+            from .eval_suite import run_eval_suite
+            print(run_eval_suite(args.manifest, args.output, args.split, args.beat_tracker, args.quantizer))
+            return 0
+        if args.command == "datasets":
+            from .eval_suite import (
+                DATASET_CATALOG,
+                build_asap_manifest,
+                build_maestro_manifest,
+                build_slakh_manifest,
+            )
+            if not args.build:
+                print(json.dumps(DATASET_CATALOG, indent=2))
+                return 0
+            if not args.source:
+                raise ValueError("--build requires --source PATH")
+            if args.build == "asap":
+                manifest = build_asap_manifest(
+                    args.source, require_audio=args.require_audio, max_entries=args.max_entries,
+                )
+            elif args.build == "maestro":
+                manifest = build_maestro_manifest(args.source, max_per_split=args.max_entries)
+            else:
+                manifest = build_slakh_manifest(args.source, max_per_split=args.max_entries)
+            text = json.dumps(manifest, indent=2)
+            if args.manifest_out:
+                args.manifest_out.parent.mkdir(parents=True, exist_ok=True)
+                args.manifest_out.write_text(text + "\n", encoding="utf-8")
+                print(args.manifest_out)
+            else:
+                print(text)
+            return 0
+        if args.command == "rhythm":
+            from .audio_rhythm import analyze_audio
+            found = analyze_audio(
+                args.audio, start_s=args.start_s, end_s=args.end_s,
+                qpm=args.qpm, phase_s=args.phase_s, meter=args.meter,
+                tempo=args.tempo, backend=args.beat_tracker,
+            )
+            print(json.dumps(found, indent=2))
             return 0
         if args.command == "score":
             from .score import score_performance
