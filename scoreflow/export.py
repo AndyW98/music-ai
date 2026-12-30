@@ -23,7 +23,7 @@ def tag(parent, name, value=None, **attrs):
 BEAMS = {"eighth": 1, "16th": 2, "32nd": 3}
 
 
-def split_span(start, end, beat, triplets):
+def split_span(start, end, beat, triplets, rest=False):
     """Yield (start, duration, type, is_triplet). ``triplets`` holds beat numbers."""
     values = [(96,"whole"), (72,"half"), (48,"half"), (36,"quarter"), (24,"quarter"),
               (18,"eighth"), (12,"eighth"), (9,"16th"), (6,"16th"), (3,"32nd")]
@@ -32,6 +32,12 @@ def split_span(start, end, beat, triplets):
         inside = start//beat in triplets and (start % beat or limit < beat)
         if not inside and limit > beat and end % beat and end//beat in triplets:
             limit -= end % beat  # leave the triplet fragment for its own beat
+        # Keep the second dotted-quarter pulse visible in compound duple
+        # time, except for a single note lasting the entire measure.
+        if beat == 36 and start == 0 and beat < end < 2 * beat:
+            limit = beat
+        if rest and beat == DIV and limit == 3 * beat:
+            limit = beat if start % (2 * beat) else 2 * beat
         if start % beat:
             limit = min(limit, beat-start%beat)
         elif start % (beat*2) and limit > beat and limit != 3*beat:
@@ -45,12 +51,12 @@ def split_span(start, end, beat, triplets):
             raise ValueError("Unrepresentable duration on this grid")
 
 
-def write_voice(measure, events, origin, length, staff, voice, beat):
+def write_voice(measure, events, origin, length, staff, voice, beat, offset=0):
     chords = defaultdict(list)
     for e in events:
         chords[max(0, e["start"]-origin), min(length, e["end"]-origin)].append(e)
     # Only triplet positions fall between 32nd-note steps.
-    triplets = {tick // beat for span in chords for tick in span if tick % 3}
+    triplets = {(tick + offset) // beat for span in chords for tick in span if (tick + offset) % 3}
     cursor = 0
     spans = []
     for (start, end), group in sorted(chords.items()):
@@ -69,8 +75,8 @@ def write_voice(measure, events, origin, length, staff, voice, beat):
         tag(note, "voice", voice)
         tag(note, "staff", staff)
         return
-    pieces = [(pos, dur, kind, triplet, group) for a,b,group in spans
-              for pos,dur,kind,triplet in split_span(a,b,beat,triplets)]
+    pieces = [(pos - offset, dur, kind, triplet, group) for a,b,group in spans
+              for pos,dur,kind,triplet in split_span(a + offset, b + offset, beat, triplets, not group)]
     total = 0
     for i, (pos, dur, kind, triplet, group) in enumerate(pieces):
         total += dur
@@ -104,19 +110,27 @@ def write_voice(measure, events, origin, length, staff, voice, beat):
                 tag(ratio, "actual-notes", 3)
                 tag(ratio, "normal-notes", 2)
             tag(note, "staff", staff)
+            beat_pos = (pos + offset) % beat
             if e and j == 0:
                 for level in range(1, BEAMS.get(kind, 0)+1):
                     def connected(index):
                         if not 0 <= index < len(pieces):
                             return False
                         p, _, other, _, notes = pieces[index]
-                        return notes and p//beat == pos//beat and BEAMS.get(other, 0) >= level
+                        return bool(notes and (p+offset)//beat == (pos+offset)//beat and BEAMS.get(other, 0) >= level)
                     left, right = connected(i-1), connected(i+1)
+                    if level == 1:
+                        before, after = left, right
                     if left or right:
                         tag(note, "beam", "continue" if left and right else
                             "end" if left else "begin", number=str(level))
-            bracket = ("start" if triplet and pos % beat == 0 else
-                       "stop" if triplet and (pos+dur) % beat == 0 else None)
+                    elif level > 1 and (before or after):
+                        # A lone short note within a primary beam needs a hook.
+                        forward = after and (not before or beat_pos % (DIV // 2**(level-1)) == 0)
+                        tag(note, "beam", "forward hook" if forward else "backward hook",
+                            number=str(level))
+            bracket = ("start" if triplet and beat_pos == 0 else
+                       "stop" if triplet and (beat_pos+dur) % beat == 0 else None)
             if ties or (bracket and not j):
                 marks = tag(note, "notations")
                 for t in ties:
@@ -209,7 +223,8 @@ def write_score(folder, title, parts, lengths, rhythm, piano):
                         tag(tag(measure, "backup"), "duration", length)
                     first = False
                     write_voice(measure, notes, origin, length, staff, voice,
-                                36 if rhythm["meter"] == "6/8" else DIV)
+                                36 if rhythm["meter"] == "6/8" else DIV,
+                                rhythm["bar_ticks"] - length if number == 0 else 0)
             origin += length
     xml = folder / "score.musicxml"
     ET.ElementTree(root).write(xml, encoding="utf-8", xml_declaration=True)

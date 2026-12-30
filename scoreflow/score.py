@@ -40,16 +40,23 @@ def review_items(parts, rhythm, given, piano, tapped):
     def plural(count, noun):
         return f"{count} {noun}{'s' * (count != 1)}"
     items = []
-    if not (given["qpm"] or rhythm["tempo_followed"]) and rhythm["tempo_rival"] > .8:
+    if not (given["qpm"] or rhythm["tempo_followed"] or rhythm["accent_grid"]) and rhythm["tempo_rival"] > .8:
         items.append(f"Tempo {rhythm['tempo_candidates'][1]:g} BPM fits almost as well.")
     if not given["key"] and len(rhythm["key_candidates"]) > 1:
         items.append(f"Key could also be {' or '.join(rhythm['key_candidates'][1:])}.")
     repeats = rhythm["bar_repeats"]
-    if not given["meter"] and abs(repeats["3/4"] - repeats["4/4"] - .05) < .1:
+    if not given["meter"] and not rhythm["accent_grid"] and abs(repeats["3/4"] - repeats["4/4"] - .05) < .1:
         items.append("Meter is uncertain between 3/4 and 4/4.")
     if not (given["phase_s"] or given["pickup_q"] or tapped):
-        items.append("Bar lines are estimated from long and low notes. If they fall on the wrong "
+        source = "regular accents" if rhythm["accent_grid"] else "long and low notes"
+        items.append(f"Bar lines are estimated from {source}. If they fall on the wrong "
                      "beat, pass --phase-s with the time of a true downbeat.")
+    if count := rhythm["merged_unisons"]:
+        items.append(f"{plural(count, 'attack')} merged at the same pitch and position. "
+                     "Check for lost repeated notes.")
+    if rhythm["flat_velocity"] and not given["meter"] and not tapped:
+        items.append("All attacks have the same velocity. Check the meter and first downbeat "
+                     "by ear or supply a beat file with downbeats.")
     if rhythm["moved_attacks"]:
         items.append(f"{plural(rhythm['moved_attacks'], 'attack')} moved more than 50 ms "
                      "to fit the grid.")
@@ -71,6 +78,8 @@ def report_lines(title, source, rhythm, given, review, pdf):
     grid = {1/3: "1/3", .125: "1/8", .25: "1/4", .5: "1/2", 1.: "1"}[rhythm["grid_q"]]
     mixed = "".join(f", with {name}s in {count} beat{'s' * (count != 1)}"
                     for name in ("sixteenth", "triplet") if (count := rhythm[f"{name}_beats"]))
+    if count := rhythm["thirty_second_beats"]:
+        mixed += f", with thirty-seconds in {count} staff beat{'s' * (count != 1)}"
     slow, fast = min(rhythm["bar_qpm"]), max(rhythm["bar_qpm"])
     speed = f"{round(rhythm['qpm'], 2):g} BPM"
     if rhythm["tempo_followed"]:
@@ -80,6 +89,7 @@ def report_lines(title, source, rhythm, given, review, pdf):
                ("Meter", rhythm["meter"], given["meter"]),
                ("Key", rhythm["key"], given["key"]),
                ("Pickup", f"{rhythm['pickup_q']:g} quarters", given["pickup_q"]),
+               ("Quantizer", rhythm["quantizer"], given["quantizer"] or given["grid"]),
                ("Grid", f"{grid} quarter{mixed}", given["grid"])]
     rivals = ", ".join(f"{bpm:g}" for bpm in rhythm["tempo_candidates"]) or "none"
     checks = ["## Check by ear", "", *(f"- {item}" for item in review), ""] if review else []
@@ -109,7 +119,7 @@ def score_performance(args):
     parts, lengths, rhythm = quantize(notes, args)
     title = args.title or args.performance.stem
     options = {name: getattr(args, name) for name in
-               ("qpm", "phase_s", "meter", "key", "pickup_q", "grid", "layout", "reduce", "tempo")}
+               ("qpm", "phase_s", "meter", "key", "pickup_q", "grid", "quantizer", "layout", "reduce", "tempo")}
     options["beats"] = args.beats.name if args.beats else None
     given = {name: value not in (None, "auto") for name, value in options.items()}
     folder = next_folder(args.output or args.performance.parent)

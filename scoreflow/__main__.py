@@ -69,6 +69,8 @@ def main(argv=None):
     score.add_argument("--meter", choices=["2/4", "3/4", "4/4", "6/8"])
     score.add_argument("--key", help="For example 'G major' or 'D minor'")
     score.add_argument("--pickup-q", help="Pickup length in quarters, such as 1 or 1/2")
+    score.add_argument("--quantizer", choices=["context", "legacy"], default="context",
+                       help="Use neighboring attacks on automatic grids or reproduce legacy rounding")
     score.add_argument("--grid", choices=["auto", "1", "1/2", "1/4", "1/8", "1/3"], default="auto",
                        help="Shortest step in quarters. 1/3 writes eighth-note triplets")
     score.add_argument("--layout", choices=["parts", "piano"], default="parts")

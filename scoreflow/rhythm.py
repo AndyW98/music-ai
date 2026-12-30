@@ -79,6 +79,44 @@ def repeat_strength(profile, lag):
     return float(centred[lag:] @ centred[:-lag] / (len(centred) - lag) / centred.var())
 
 
+def accent_grid(times, weights, meter):
+    """Test a stable bar pulse against the subdivisions of all played notes."""
+    typical = np.median(weights)
+    if weights.max() < 1.25 * typical:
+        return None
+    # Collapse simultaneous chord attacks so dense chords do not get extra votes.
+    loud = np.sort(times[weights >= max(1.25 * typical, .9 * weights.max())])
+    accents = loud[np.r_[True, np.diff(loud) > .08]]
+    if len(accents) < 6:
+        return None
+    bar, origin = np.polyfit(np.arange(len(accents)), accents, 1)
+    residual = accents - (origin + bar * np.arange(len(accents)))
+    if bar < 1 or bar > 4.5 or max(abs(residual)) > .08:
+        return None
+    candidates = []
+    for quarters in (3, 4):
+        if meter and quarters != {"4/4": 4, "3/4": 3, "6/8": 3}.get(meter):
+            continue
+        period = bar / quarters
+        if not 55 <= 60 / period <= 180:
+            continue
+        positions = (times - origin) / period
+        candidates.append((misfit(positions), quarters, positions))
+    if not candidates:
+        return None
+    candidates.sort()
+    error, quarters, positions = candidates[0]
+    if error > .06 or (len(candidates) > 1 and candidates[1][0] - error < .01):
+        return None
+    # Distinguish compound duple from simple triple using a recurring second
+    # accent halfway through the bar, excluding downbeats.
+    compound = False
+    if quarters == 3:
+        mid = (np.abs(positions % 3 - 1.5) < .13) & (weights > typical * 1.1)
+        compound = len(set(np.floor(positions[mid] / 3))) >= .7 * len(accents)
+    return float(60 * quarters / bar), float(origin), meter or ("6/8" if compound else f"{quarters}/4")
+
+
 def infer_grid(notes, qpm=None, phase=None, meter=None, key=None, pickup=None, tempo="auto",
                taps=None):
     """``pickup`` is in quarters. ``taps`` is (beat times, index of a downbeat or None)."""
@@ -92,6 +130,14 @@ def infer_grid(notes, qpm=None, phase=None, meter=None, key=None, pickup=None, t
         raise ValueError("QPM must be between 10 and 400")
     if phase is not None and not np.isfinite(phase):
         raise ValueError("Invalid phase")
+    accent = None
+    if qpm is None and phase is None and pickup is None and not taps and tempo != "follow":
+        accent = accent_grid(times, weights, meter)
+        if accent:
+            bpm, phase, meter = accent
+            # An accent later in the performance may have earlier complete bars.
+            span = (4 if meter == "4/4" else 3) * 60 / bpm
+            phase -= max(0, int((phase - times.min() + .05) / span)) * span
     period = 60 / bpm
     start = phase
     if start is None:
@@ -104,7 +150,7 @@ def infer_grid(notes, qpm=None, phase=None, meter=None, key=None, pickup=None, t
     beats, followed = np.array([start, start + period]), False
     if taps:
         beats, followed = np.asarray(taps[0]), True
-    elif tempo != "steady" and len(notes) >= 16:
+    elif not accent and tempo != "steady" and len(notes) >= 16:
         local = rank_tempos(times, weights, window=8.)
         guess = 60 / (qpm or (local[0][0] if local else bpm))
         weight = salience(notes, guess)
@@ -166,7 +212,8 @@ def infer_grid(notes, qpm=None, phase=None, meter=None, key=None, pickup=None, t
         raise ValueError("Use a key such as G major or D minor")
     # Renumber so that beat zero is the first bar line.
     index = np.arange(min(0, zero), max(len(beats), zero + 2)) if followed else np.array([zero, zero+1])
-    return dict(qpm=float(bpm), phase_s=float(time_at(zero, beats)), meter=meter, key=key,
+    return dict(accent_grid=bool(accent), flat_velocity=len({n["velocity"] for n in notes}) == 1,
+                qpm=float(bpm), phase_s=float(time_at(zero, beats)), meter=meter, key=key,
                 fifths=KEYS[key], tempo_followed=followed,
                 beat_times=[float(t) for t in time_at(index, beats)],
                 first_beat=int(index[0] - zero),

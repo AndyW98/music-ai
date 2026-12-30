@@ -155,6 +155,7 @@ def score(form, find, settings):
         score_options(form), pickup_q=pickup, qpm=number(form, "qpm", "Tempo"),
         phase_s=number(form, "phase_s", "First downbeat"),
         tempo=choice(form, "tempo", ("auto", "steady", "follow"), "tempo choice"),
+        quantizer=choice(form, "quantizer", ("context", "legacy"), "quantizer"),
         grid=choice(form, "grid", ("auto", "1", "1/2", "1/4", "1/8", "1/3"), "grid"),
         title=text(form, "title"),
         beats=find(form["beats"]) if form.get("beats") else None, engrave=engrave,

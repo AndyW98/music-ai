@@ -1,13 +1,16 @@
 """Turn performance events into measured notes. All positions are integer ticks."""
 
+from bisect import bisect_right
 from collections import defaultdict
 from fractions import Fraction
+from functools import cache
 from itertools import accumulate
 import math
 import statistics
 
 from .beats import beat_at, read_beats, time_at
 from .hands import needs_two_staves, split_hands
+from .quantizer import group_attacks, subdivisions
 from .rhythm import infer_grid
 
 DIV = 24  # quarter note, supports 32nds and eighth-note triplets
@@ -111,6 +114,7 @@ def quantize(notes, args):
         raise ValueError("Pickup must fit inside one measure")
     pitched = [n for n in notes if not n["is_drum"]]
     period = 60 / rhythm["qpm"]
+    @cache
     def ticks(seconds):
         return float(beat_at(seconds, rhythm["beat_times"]) + rhythm["first_beat"]) * DIV
     def name(n):
@@ -124,6 +128,18 @@ def quantize(notes, args):
             hands.update(zip(map(id, group), split_hands(group)))
     def place(n):
         return name(n), hands.get(id(n), 1)
+    contextual = args.grid == "auto" and args.quantizer == "context"
+    by_staff = defaultdict(list)
+    positions = {}
+    if contextual:
+        for n in pitched:
+            by_staff[place(n)].append(n)
+        for group in by_staff.values():
+            positions.update(group_attacks(group, ticks))
+
+    def attack(n):
+        return positions[id(n)] if contextual else ticks(n["start_s"])
+
     everywhere = args.grid == "1/3"
     if everywhere and rhythm["meter"] == "6/8":
         raise ValueError("The triplet grid needs a quarter-note beat, not 6/8")
@@ -133,7 +149,7 @@ def quantize(notes, args):
     if args.grid == "auto" and rhythm["meter"] != "6/8":
         attacks = defaultdict(list)
         for n in pitched:
-            attacks[place(n)].append(ticks(n["start_s"]))
+            attacks[place(n)].append(attack(n))
         # A triplet pickup is written as a whole beat and must fit before the bar.
         earliest = 0 if pickup % DIV else 1 - bar//DIV
         triplets.update({staff: {b for b in find_triplets(positions) if b >= earliest}
@@ -149,7 +165,13 @@ def quantize(notes, args):
         step = int(Fraction(args.grid) * DIV)
     # An eighth grid suits most of the piece. Keep its occasional sixteenths too.
     sixteenths = defaultdict(set)
-    if args.grid == "auto" and step == 12:
+    local = {}
+    if contextual:
+        for staff, group in by_staff.items():
+            local[staff] = subdivisions(group, positions, triplets[staff])
+            if step == 12:
+                sixteenths[staff] = {b for b, size in local[staff].items() if size == 6}
+    elif args.grid == "auto" and step == 12:
         attacks = defaultdict(list)
         for n in pitched:
             t = ticks(n["start_s"])
@@ -161,36 +183,68 @@ def quantize(notes, args):
     def unit(tick, staff):
         if in_triplet(tick, staff):
             return 8
+        if contextual:
+            return local[staff].get(math.floor(tick / DIV), step)
         return 6 if math.floor(tick / DIV) in sixteenths[staff] else step
-    def snap(seconds, staff):
-        tick = ticks(seconds)
+    def snap(tick, staff):
         size = unit(tick, staff)
         return round(tick/size)*size
-    first = min(snap(n["start_s"], place(n)) for n in pitched)
+    first = min(snap(attack(n), place(n)) for n in pitched)
     if first < 0 and args.pickup_q is None:
         pickup = min(bar-1, -first)
         if first % 3 or everywhere:  # a triplet position
             pickup = min(bar-DIV, math.ceil(-first / DIV) * DIV)
     if first < -pickup:
         raise ValueError("An attack precedes the pickup. Check phase and pickup length")
-    rhythm.update(grid_q=step/DIV, pickup_q=int(pickup)/DIV, bar_ticks=bar,
+    rhythm.update(quantizer=args.quantizer if args.grid == "auto" else "fixed",
+                  thirty_second_beats=sum(size == 3 for grid in local.values() for size in grid.values()),
+                  grid_q=step/DIV, pickup_q=int(pickup)/DIV, bar_ticks=bar,
                   triplet_beats=len(set().union(*triplets.values())),
                   sixteenth_beats=len(set().union(*sixteenths.values())))
     parts = {}
     moved = 0
-    starts = {(place(n), snap(n["start_s"], place(n))) for n in pitched}
+    starts = {(place(n), snap(attack(n), place(n))) for n in pitched}
+    timeline = defaultdict(list)
+    if contextual:
+        for staff, start in starts:
+            timeline[staff].append(start)
+        for line in timeline.values():
+            line.sort()
     unique = {}
     for n in sorted(pitched, key=lambda n: n["start_s"]):
         pitch = round(n["pitch"])
         part, staff = where = place(n)
-        start = snap(n["start_s"], where)
+        start = snap(attack(n), where)
         moved += abs(ticks(n["start_s"]) - start) * period / DIV > .05
-        end, release = snap(n["end_s"], where), ticks(n["end_s"])
+        release = ticks(n["end_s"])
+        end = snap(release, where)
+        # A sparse beat can still end with a short rest. Preserve releases
+        # on the piece's finer grid even when attacks need only eighths.
+        if contextual and unit(release, where) == 12 and step == 6:
+            end = round(release / step) * step
         joined = (where, end) in starts and abs(release - end) <= 1.5
         if math.floor(end / DIV) in sixteenths[where] and not joined:
             # Avoid a tiny rest after a note that was merely released early.
             end = round(release / step) * step
-        end = max(start + unit(start, where), end) + int(pickup)
+        if contextual:
+            line = timeline[where]
+            i = bisect_right(line, start)
+            if i < len(line):
+                following = line[i]
+                # Close small articulation gaps, preserving deliberate short notes.
+                gap = following - release
+                if 0 < gap <= min(4, .2 * (following - start)) and gap * period / DIV <= .1:
+                    end = following
+                elif release <= following + 1.5:
+                    end = min(end, following)
+            minimum = unit(start, where)
+            if minimum == 12:
+                minimum = min(minimum, step)
+            if i < len(line):
+                minimum = min(minimum, line[i] - start)
+        else:
+            minimum = unit(start, where)
+        end = max(start + minimum, end) + int(pickup)
         start += int(pickup)
         parts.setdefault(part, defaultdict(list))
         key = (part, staff, start, pitch)

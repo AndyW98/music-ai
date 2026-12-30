@@ -174,8 +174,15 @@ Current limits:
   beat. Check them first, and pass `--phase-s` with the time of a true downbeat.
 - 2/4 is written as 4/4, and compound time is often misread. Pass `--meter`, and
   `--qpm` in quarters, when you know them.
-- The automatic grid picks eighths or sixteenths for the piece. It then adds
-  sixteenths and eighth-note triplets beat by beat for each staff. A triplet beat needs attacks on both inner
+- The default automatic grid (`--quantizer context`) chooses eighths or
+  sixteenths per beat and staff, balancing timing error against grid changes.
+  It can use thirty-seconds for distinct same-track reattacks within a beat.
+  It groups overlapping chord tones within 45 ms and a tenth of a quarter
+  and can close small gaps before the next attack. Check quick rolls and
+  deliberate gaps by ear. Use `--quantizer legacy` to compare with the previous
+  rounding algorithm, or choose **Legacy rounding** under **More options**
+  when writing a score in the web app. Explicit grids bypass these adjustments.
+- A triplet beat needs attacks on both inner
   triplet positions, or a neighbouring triplet beat. Swing written as long and
   short pairs, and quarter-note triplets, are therefore missed. Loose timing at
   fast tempos also hides triplets. `--grid 1/3` forces triplets everywhere, and
@@ -189,6 +196,8 @@ Current limits:
 
 ## Compare written scores
 
+See [notation benchmarks and engraving rules](notation-quality.md) for measured results and limitations.
+
 ```powershell
 python -m scoreflow compare-scores runs/piano-ru/pass-001/rubato.musicxml runs/piano-ru/pass-001/score-001/score.musicxml --truth correct.musicxml
 ```
@@ -199,6 +208,24 @@ and position in the bar, and estimates the edits needed per 100 notes. The
 estimate is a count of differences, not measured editing time. A score written
 in halved or doubled note values is recognised and marked. A bar added or lost
 midway counts against every later note, so compare short excerpts.
+
+The strict table also compares the scores without shifting the opening or
+rescaling note values. Its three F1 scores require matching pitch and onset,
+then also duration, then also staff, spelling and beat within the measure.
+Leading rests count. Ties are joined. The JSON fields are `strict.attacks`,
+`strict.durations` and `strict.written`, each with precision, recall and F1.
+
+Run the paired notation benchmark with the development dependencies installed.
+
+```sh
+python -m pytest -q -s tests/scoreflow/test_score.py -k quantizer_benchmark
+```
+
+It scores exported MusicXML against hand-specified events at a fixed tempo.
+This isolates notation from audio detection and tempo estimation. For real
+recordings, score the same saved performance twice with the two quantizers,
+then pass both MusicXML files and an independently checked reference to
+`compare-scores`. Keep the same pickup and opening rests in the reference.
 
 ## Diagnostics and event evaluation
 

@@ -187,3 +187,21 @@ def test_followed_tempo_prints_one_mark(score):
     # MuseScore prints a mark for a bare sound element, but not beside blank words.
     assert not root.findall("part/measure/sound")
     assert len(root.findall("part/measure/direction/sound")) == 16
+
+
+@pytest.mark.parametrize("meter,quarters", [("4/4", 4), ("3/4", 3), ("6/8", 3)])
+def test_regular_accents_guide_automatic_meter(meter, quarters):
+    from scoreflow.rhythm import infer_grid
+
+    notes = play(steady, [(i/2, (i+1)/2, 60) for i in range(16 * quarters)])
+    for i, n in enumerate(notes):
+        offset = i % (2 * quarters)
+        n["velocity"] = 100 if offset == 0 else 80 if meter == "6/8" and offset == 3 else 60
+    found = infer_grid(notes)
+    assert found["accent_grid"] and found["meter"] == meter
+    assert found["qpm"] == pytest.approx(100)
+    assert found["phase_s"] == pytest.approx(.5)
+    assert not infer_grid(notes, qpm=90)["accent_grid"]
+    assert not infer_grid(notes, phase=.2)["accent_grid"]
+    assert not infer_grid(notes, tempo="follow")["accent_grid"]
+    assert not infer_grid([dict(n, velocity=70) for n in notes])["accent_grid"]

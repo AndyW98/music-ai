@@ -164,11 +164,12 @@ def test_transcribe_then_score(page, audio, tmp_path):
     assert len(detail["rows"]) == 16 and detail["tracks"][0]["part"] == "Piano"
 
     job = page.wait(page.start("score", performance="runs/take/pass-001/performance.json",
-                               qpm="120", key="D minor", layout="piano", title="-Tune"))
+                               qpm="120", key="D minor", layout="piano", title="-Tune", quantizer="legacy"))
     assert job["state"] == "done" and not job["warning"]
     assert {"score.musicxml", "score.mid", "events.csv", "score.json", "report.md"} == {
         f["name"] for f in job["files"]}
     saved = json.loads((tmp_path / job["folder"] / "score.json").read_text())
+    assert saved["options"]["quantizer"] == "legacy"
     assert saved["title"] == "-Tune" and saved["options"]["layout"] == "piano"
 
 
@@ -307,7 +308,7 @@ def test_bad_transcribe_forms(page, audio, change, message):
 
 
 @pytest.mark.parametrize("change", [
-    {"qpm": "fast"}, {"meter": "5/4"}, {"key": "H major"}, {"grid": "1/5"}, {"layout": "x"},
+    {"qpm": "fast"}, {"meter": "5/4"}, {"key": "H major"}, {"grid": "1/5"}, {"quantizer": "x"}, {"layout": "x"},
     {"tempo": "x"}, {"pickup_q": "x"}, {"beats": "/etc/passwd"}, {"title": 5}])
 def test_bad_score_forms(page, tmp_path, change):
     plant(tmp_path)

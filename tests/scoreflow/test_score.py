@@ -413,3 +413,82 @@ def test_four_voices_are_left_alone(score):
     assert [float(r["time_s"]) + float(r["duration_s"]) for r in event_rows(folder)] == [
         pytest.approx(4 * BEAT)] * 4
     assert "end early" not in (folder / "report.md").read_text()
+
+
+# Hand-specified reference attacks and releases in quarters. Deliberately
+# bypass the score writer for the truth side of the benchmark.
+@pytest.mark.parametrize("case,performance,expected", [
+    ("steady", SCALE, [(i, i+1, n["pitch"]) for i, n in enumerate(SCALE)]),
+    ("reattack", [note(0, .12, 60), note(.125, .25, 60), note(.25, 1, 62)],
+     [(0, .125, 60), (.125, .25, 60), (.25, 1, 62)]),
+    ("chord", [note(0, .25, 60), note(.25, .5, 62), note(.59, 1, 64),
+               note(.6, 1, 67), note(.65, 1, 71)],
+     [(0, .25, 60), (.25, .5, 62), (.5, 1, 64), (.5, 1, 67), (.5, 1, 71)]),
+    ("early_release", [note(0, .25, 60), note(.25, .5, 62), note(.5, 1, 64),
+                       note(1, 1.85, 65), note(2, 3, 67)],
+     [(0, .25, 60), (.25, .5, 62), (.5, 1, 64), (1, 2, 65), (2, 3, 67)]),
+    ("intentional_rest", [note(0, .5, 60), note(1, 2, 62)], [(0, .5, 60), (1, 2, 62)]),
+    ("triplets", triplet(0), [(i/3, (i+1)/3, 60+i) for i in range(3)]),
+], ids=lambda v: v if isinstance(v, str) else None)
+def test_quantizer_benchmark(score, case, performance, expected):
+    from scoreflow.scorediff import exact_metrics, read_score
+
+    truth = [dict(start=a, end=b, pitch=p) for a, b, p in expected]
+    results = {}
+    for mode in ("legacy", "context"):
+        folder = score(performance, *FIXED, "--quantizer", mode)
+        actual, _ = read_score(folder / "score.musicxml")
+        results[mode] = exact_metrics(truth, actual, ("start", "pitch", "end"))["f1"]
+    print(case, results)
+    assert results["context"] == 1
+    if case in ("reattack", "chord", "early_release"):
+        assert results["legacy"] < 1
+
+
+def test_explicit_grid_unchanged(score):
+    notes = [note(0, .12, 60), note(.125, .25, 60), note(.25, 1, 62)]
+    assert event_rows(score(notes, *FIXED, "--grid", "1/4")) == event_rows(
+        score(notes, *FIXED, "--grid", "1/4", "--quantizer", "legacy"))
+
+
+@pytest.mark.parametrize("durations,hooks", [
+    ([.75, .25], ["backward hook"]), ([.25, .75], ["forward hook"]),
+    ([.25, .5, .25], ["forward hook", "backward hook"])])
+def test_secondary_beam_hooks(score, durations, hooks):
+    notes = []
+    start = 0
+    for duration in durations:
+        notes.append(note(start, start+duration, 60))
+        start += duration
+    bar = measures(score(notes, *FIXED, "--grid", "1/4"))[0]
+    assert [b.text for b in bar.findall("note/beam[@number='2']")] == hooks
+
+
+def test_compound_meter_shows_second_beat(score):
+    folder = score([note(0, 2, 60), note(2, 3, 62)], *FIXED, "--meter", "6/8")
+    bar = measures(folder)[0]
+    assert [int(n.text) for n in bar.findall("note/duration")] == [36, 12, 24]
+    assert [n.get("type") for n in bar.findall("note/tie")] == ["start", "stop"]
+    assert written(folder) == [(0, 2), (2, 3)]
+
+
+def test_pickup_beams_count_back_from_barline(score):
+    notes = [note(i/2, (i+1)/2, 60) for i in range(3)]
+    bar = measures(score(notes, *FIXED, "--phase-s", ".9", "--pickup-q", "1.5"))[0]
+    assert [n.findtext("beam") for n in bar.findall("note")] == [None, "begin", "end"]
+
+
+def test_three_beats_of_rest_show_half_bar(score):
+    bar = measures(score([note(0, 1, 60)], *FIXED))[0]
+    assert [n.findtext("type") for n in bar.findall("note") if n.find("rest") is not None] == [
+        "quarter", "half"]
+
+
+def test_short_release_on_sparse_beat(score):
+    notes = [*sixteenths(0), note(1, 1.25, 60), note(2, 3, 62)]
+    assert written(score(notes, *FIXED))[-2:] == [(1, 1.25), (2, 3)]
+
+
+def test_uniform_dynamics_warn_when_meter_unknown(score):
+    assert "same velocity" in review(score(SCALE))
+    assert "same velocity" not in review(score(SCALE, *FIXED))

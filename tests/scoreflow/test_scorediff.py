@@ -74,6 +74,7 @@ def test_doubled_note_values_are_recognised(tmp_path, truth):
             for part in (BARS[0][:2], BARS[0][2:], BARS[1][:1], BARS[1][1:])]
     result = compare_scores(truth, write(tmp_path / "slow.musicxml", bars))
     assert result["note_values"] == 2 and result["attacks"]["f1"] == 1
+    assert result["strict"]["attacks"]["f1"] == pytest.approx(1/6)
 
 
 def test_bar_lines_on_the_wrong_beat(tmp_path, truth):
@@ -120,3 +121,19 @@ def test_unreadable_score(tmp_path, truth, capsys, content):
     with pytest.raises(SystemExit) as exc:
         main(["compare-scores", str(path), "--truth", str(truth), "--output", str(tmp_path / "out")])
     assert exc.value.code == 2 and not (tmp_path / "out").exists()
+
+
+def test_strict_retains_leading_rest(tmp_path, truth):
+    bars = [[(None, 0, 1, 1), *BARS[0]], BARS[1]]
+    result = compare_scores(truth, write(tmp_path / "shifted.musicxml", bars))
+    assert result["attacks"]["f1"] == 1
+    assert result["strict"]["attacks"]["f1"] == 0
+
+
+def test_strict_preserves_duration_and_spelling_errors(tmp_path, truth):
+    result = compare_scores(truth, changed(tmp_path, 1, 1, ("C", 3, 1, 2)))["strict"]
+    assert result["attacks"]["f1"] == 1
+    assert result["durations"]["f1"] == pytest.approx(5/6)
+    result = compare_scores(truth, changed(tmp_path, 0, 2, ("D#", 4, 1, 1)))["strict"]
+    assert result["durations"]["f1"] == 1
+    assert result["written"]["f1"] == pytest.approx(5/6)

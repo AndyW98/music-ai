@@ -88,6 +88,26 @@ def match(truth, notes, scale):
     return pairs
 
 
+def exact_metrics(truth, notes, fields):
+    """Count each occurrence once, ignoring only floating-point noise."""
+    def counts(rows):
+        return Counter(tuple(round(n[k], 7) if isinstance(n[k], float) else n[k]
+                             for k in fields) for n in rows)
+
+    hits = sum((counts(truth) & counts(notes)).values())
+    return dict(precision=hits / len(notes), recall=hits / len(truth),
+                f1=2 * hits / (len(notes) + len(truth)))
+
+
+def strict_scores(truth, notes):
+    """Compare written positions, including leading rests, without tempo scaling."""
+    attacks = ("start", "pitch")
+    durations = (*attacks, "end")
+    return dict(attacks=exact_metrics(truth, notes, attacks),
+                durations=exact_metrics(truth, notes, durations),
+                written=exact_metrics(truth, notes, (*durations, "staff", "name", "beat")))
+
+
 def compare_scores(truth_path, path):
     truth, truth_symbols = read_score(truth_path)
     notes, symbols = read_score(path)
@@ -106,7 +126,7 @@ def compare_scores(truth_path, path):
     count = len(pairs)
     # A wrong note is one replacement, not a deletion and an insertion.
     edits = max(len(truth), len(notes)) - count + sum(count - v for v in good.values())
-    return {"file": path.name, "truth_notes": len(truth), "notes": len(notes), "matched": count,
+    return {"strict": strict_scores(truth, notes), "file": path.name, "truth_notes": len(truth), "notes": len(notes), "matched": count,
             "note_values": scale,
             "attacks": {"precision": count / len(notes), "recall": count / len(truth),
                         "f1": 2 * count / (len(truth) + len(notes))},
@@ -129,7 +149,15 @@ def write_comparison(paths, truth, output):
                      f"| {row['spelling']:.0%} | {row['bar_position']:.0%} "
                      f"| {row['edits_per_100']:.0f} "
                      f"| {row['written_symbols']} of {row['truth_symbols']} |")
-    lines += ["", "Lengths, staff, spelling and bar position are shares of the matched notes.",
+    lines += ["", "## Strict comparison", "",
+              "No time shift or tempo scaling. Each column adds requirements to the previous one.",
+              "", "| Score | Pitch and onset F1 | With duration | With staff, spelling and beat |",
+              "|---|---:|---:|---:|"]
+    for row in rows:
+        strict = row["strict"]
+        lines.append(f"| {row['file'].replace('|', '&#124;')} | {strict['attacks']['f1']:.3f} "
+                     f"| {strict['durations']['f1']:.3f} | {strict['written']['f1']:.3f} |")
+    lines += ["", "## Reading the normalized comparison", "", "Lengths, staff, spelling and bar position are shares of the matched notes.",
               "Edits are estimated from wrong, missing and extra notes and those shares.",
               "They are not measured editing time. A bar added or lost midway counts against",
               "every later note."]
