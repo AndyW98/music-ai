@@ -155,9 +155,11 @@ def score(form, find, settings):
         score_options(form), pickup_q=pickup, qpm=number(form, "qpm", "Tempo"),
         phase_s=number(form, "phase_s", "First downbeat"),
         tempo=choice(form, "tempo", ("auto", "steady", "follow"), "tempo choice"),
+        beat_tracker=choice(form, "beat_tracker", ("auto", "dsp", "beat-this", "midi"), "beat tracker"),
         quantizer=choice(form, "quantizer", ("context", "legacy"), "quantizer"),
         grid=choice(form, "grid", ("auto", "1", "1/2", "1/4", "1/8", "1/3"), "grid"),
         title=text(form, "title"),
+        audio=find(form["audio"]) if form.get("audio") else None,
         beats=find(form["beats"]) if form.get("beats") else None, engrave=engrave,
         engrave_timeout=number(form, "engrave_timeout", "PDF time limit"),
         musescore=settings.get("musescore") if engrave == "pdf" else None)

@@ -173,6 +173,7 @@ async function scoreTab(run, query, signal) {
     field("Key", select("key", [["", "Estimated"], ...catalogue.keys.flat()], known.key || ""))),
   el("details", {}, el("summary", {}, "More options"), el("div", { class: "row" },
     field("Tempo changes", select("tempo", [["auto", "Follow when it fits better"], ["follow", "Always follow"], ["steady", "Keep one tempo"]])),
+    field("Beat analysis", select("beat_tracker", [["auto", "Audio + MIDI (default)"], ["dsp", "Audio DSP"], ["midi", "Notes only"], ["beat-this", "Beat This! (if installed)"]])),
     field("Automatic quantization", select("quantizer", [["context", "Use nearby notes"], ["legacy", "Legacy rounding"]])),
     field("Shortest note", select("grid", [["auto", "Estimated"], ["1", "Quarter"], ["1/2", "Eighth"], ["1/4", "Sixteenth"], ["1/8", "Thirty-second"], ["1/3", "Eighth triplet"]])),
     field("Pickup, in quarters", input("pickup_q")),

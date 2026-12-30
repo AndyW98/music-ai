@@ -94,7 +94,7 @@ def find_sixteenths(positions):
             if (t - round(t/6)*6)**2 < .5 * (t - round(t/12)*12)**2}
 
 
-def quantize(notes, args):
+def quantize(notes, args, audio_rhythm=None):
     if not notes or not any(not n["is_drum"] for n in notes):
         raise ValueError("No pitched notes to score")
     for n in notes:
@@ -106,7 +106,7 @@ def quantize(notes, args):
     except (ValueError, ZeroDivisionError) as exc:
         raise ValueError("Pickup must be a number of quarters such as 1 or 1/2") from exc
     rhythm = infer_grid(notes, args.qpm, args.phase_s, args.meter, args.key, lead, args.tempo,
-                        read_beats(args.beats) if args.beats else None)
+                        read_beats(args.beats) if args.beats else None, audio_rhythm=audio_rhythm)
     numerator, denominator = map(int, rhythm["meter"].split("/"))
     bar = numerator * DIV * 4 // denominator
     pickup = Fraction(args.pickup_q or 0) * DIV
