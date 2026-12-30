@@ -498,3 +498,60 @@ def test_solo_recording_is_named_and_never_separated():
     found = plan(ask, {"basic-pitch": True})
     assert found["separation"] == "none" and found["part_name"] == "Vocals"
     assert not plan(ask, READY)["part_name"]
+
+
+def test_phase8_score_options_and_refine_command_preview(page, audio, tmp_path):
+    folder = plant(tmp_path, "song")
+    perf = f"runs/song/pass-001/performance.json"
+    res = page.post("/api/score", {
+        "performance": perf, "piano_mode": "balanced", "chords": True, "pedal": True, "preview": True,
+    })
+    assert res.status == 200
+    cmd = res.data["command"]
+    assert "--piano-mode=balanced" in cmd
+    assert "--chords" in cmd
+    assert "--pedal" in cmd
+
+    # Reject unknown piano_mode
+    bad = page.post("/api/score", {"performance": perf, "piano_mode": "magic", "preview": True})
+    assert bad.status == 400
+
+    # Refine preview builds CLI command cleanly
+    ref = page.post("/api/refine", {
+        "audio": audio, "performance": perf, "qpm": "120", "piano_mode": "balanced",
+        "chords": True, "preview": True,
+    })
+    assert ref.status == 200
+    assert "refine" in ref.data["command"] and "--piano-mode=balanced" in ref.data["command"]
+
+
+def test_phase8_manual_note_edits_preserve_original_pass(page, tmp_path):
+    folder = plant(tmp_path, "piece", notes=[(0.0, 0.5, 60), (0.5, 1.0, 64), (1.0, 1.5, 67)])
+    orig_bytes = (folder / "performance.json").read_bytes()
+
+    # Auth required on /edit
+    assert page.post("/api/runs/piece/pass-001/edit", {"edits": [{"id": 0, "pitch": 62}]},
+                     X_SF_Token="wrong").status == 403
+
+    # Invalid pitch rejected
+    assert page.post("/api/runs/piece/pass-001/edit", {"edits": [{"id": 0, "pitch": 200}]}).status == 400
+
+    # Valid edit + delete + addition creates immutable pass-002 without touching pass-001
+    res = page.post("/api/runs/piece/pass-001/edit", {
+        "edits": [
+            {"id": 0, "pitch": 62, "start_s": 0.0, "end_s": 0.45},
+            {"id": 2, "delete": True},
+        ],
+        "add": [{"pitch": 72, "start_s": 1.5, "end_s": 2.0, "velocity": 90}],
+    })
+    assert res.status == 200, res.data
+    assert res.data["pass_name"] == "pass-002"
+    assert res.data["edits_applied"] == 3
+    assert (folder / "performance.json").read_bytes() == orig_bytes  # original untouched
+
+    detail = page.json("/api/runs/piece/pass-002")
+    pitches = [r[4] for r in detail["rows"]]
+    assert pitches == [62, 64, 72]
+    # Per-note confidence is present as 7th column
+    assert all(len(r) == 7 and 0.0 <= r[6] <= 1.0 for r in detail["rows"])
+    assert detail["info"]["edited_from"] == "pass-001"

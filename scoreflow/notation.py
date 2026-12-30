@@ -253,8 +253,12 @@ def quantize(notes, args, audio_rhythm=None):
             event["ids"].append(n["id"])
             event["end"] = max(end, event["end"])
             continue
+        perf_dur_s = n["end_s"] - n["start_s"]
+        written_ticks = end - start
+        written_dur_s = written_ticks * period / DIV
+        staccato = bool(written_ticks >= 12 and perf_dur_s < 0.14 and perf_dur_s < 0.40 * written_dur_s)
         event = dict(start=start, end=end, pitch=pitch, velocity=int(n["velocity"]),
-                     ids=[n["id"]], staff=staff, part=part)
+                     ids=[n["id"]], staff=staff, part=part, staccato=staccato)
         parts[part][staff].append(event)
         unique[key] = event
     shortened = sum(assign_voices(events, args.reduce)

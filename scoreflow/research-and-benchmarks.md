@@ -87,3 +87,46 @@ overtone/octave phantoms (`+12`, `+19`, `+24` semitones above a stronger consens
 note at the same onset) and overlapping cross-track leakage duplicates while
 preserving genuine rapid repeated notes, and retains low-confidence notes in
 `uncertain_notes` for review.
+
+## 4. Music theory, harmonic intelligence, and spelling (`scoreflow/harmony.py`, `scoreflow/spelling.py`)
+
+| Technique | Implementation in Scoreflow | Primary source |
+|---|---|---|
+| Key profiles & modulation HMM | Blended Krumhansl–Kessler & Temperley Kostka–Payne pitch-class profiles with 2-bar Viterbi HMM whose transition penalty scales with circle-of-fifths distance | Krumhansl, *Cognitive Foundations of Musical Pitch*, 1990; Temperley, *A Bayesian Approach to Key-Finding*, 1999 ([PDF](https://davidtemperley.com/wp-content/uploads/2015/11/temperley-mp99.pdf)) |
+| Chord & inversion recognition | 11 chord qualities (major, minor, diminished, augmented, dominant 7, major 7, minor 7, half-diminished 7, diminished 7, sus4, sus2) over half-bar/bar segments with functional fifth-motion Viterbi smoothing, bass inversion tracking, and cross-root confidence calibration | Sheh & Ellis, *Chord Segmentation and Recognition using EM-Trained HMMs*, ISMIR 2003; [Open Music Theory — Harmony](https://viva.pressbooks.pub/openmusictheory/) |
+| Chord-aware & motif-consistent spelling | Line-of-fifths chord spelling (`_spell_in_chord`) applied to chord tones on confident harmonies (correctly distinguishing secondary dominants like E major → `G♯` from borrowed `♭VI` `A♭` major → `A♭`/`E♭`) while protecting diatonic scale tones and chromatic voice-leading resolutions, plus 4-note repeated-motif spelling unification | Chew & Chen, *Real-Time Pitch Spelling Using the Spiral Array*, Computer Music Journal 2005; Meredith, *The ps13 Pitch Spelling Algorithm*, Journal of New Music Research 2006 |
+| Non-destructive harmonic confidence | Attaches `harmonic_confidence` and `harmonic_role` (`chord_tone`, `diatonic`, `passing_or_neighbor`, `chromatic`) to every note without deleting legitimate chromatic, dissonant, or unconventional notes | Temperley, *The Cognition of Basic Musical Structures*, MIT Press 2001 |
+| Ornaments, phrases & motifs | Short stepwise grace-note candidate detection (≤ 75 ms), rest + V→I cadential phrase segmentation, and recurring melodic motif indexing | Elaine Gould, *Behind Bars*, Faber Music 2011 |
+
+## 5. Piano-specific analysis and playability modes (`scoreflow/piano.py`, `scoreflow/hands.py`)
+
+- **Sustain pedal estimation (`estimate_sustain_pedal`)**: Detects staggered note attacks sharing synchronized damper release boundaries and sustained bass anchors, breaking pedal spans cleanly on detected harmonic changes so harmonies do not blur across chord roots.
+- **Arpeggio vs block-chord classification (`classify_arpeggios`)**: Separates simultaneous rolled chords (≤ 45 ms) from deliberate monotonic overlapping cascades (45–160 ms per step).
+- **Hand assignment & crossing continuity (`split_hands`)**: Dynamic programming over a moving split point with a steeper penalty above a tenth (> 16 semitones) plus a voice-continuity pass allowing brief melodic hand crossings without jagged staff jumps.
+- **Three piano notation modes (`--piano-mode`)**:
+  - `faithful` (default): exact quantized sounding durations and voices.
+  - `balanced`: trims pedal-sustained inner arpeggio tails back to key-release / next-attack boundaries while preserving bass anchors and marking sustain pedal (`--pedal`).
+  - `simplified`: enforces practical single-hand spans (≤ 14 semitones, preserving top melody and lowest bass) and single-voice chords per staff for accessible sight-reading.
+
+## 6. Professional MusicXML 4.0 engraving (`scoreflow/export.py`)
+
+Engraving rules follow Elaine Gould's *Behind Bars*, [Open Music Theory](https://viva.pressbooks.pub/openmusictheory/), the [MusicXML 4.0 Specification](https://www.w3.org/2021/06/musicxml40/), and Dorico/MuseScore layout conventions:
+
+- **Layout defaults & system breaks**: MusicXML 4.0 `<defaults>` (`<scaling>`, `<system-layout>`, `<staff-layout>`) plus automatic 4-bar `<print new-system="yes"/>` on longer scores (≥ 8 bars).
+- **Explicit & cautionary accidentals**: Tracks active accidental state per `(staff, step, octave)` within each bar against the key signature, emitting explicit `<accidental>` marks and `<accidental cautionary="yes">` in the following bar when a previously altered pitch returns to the key signature.
+- **Stem direction**: Unified stems across beamed groups based on the farthest note from the staff middle line, and opposing stems (up for voice 1, down for voice 2+) in polyphonic staves.
+- **Beat-hierarchy rhythm splitting**: Preserves the standard untied half note starting on beat 2 in 3/4 (Gould) while splitting beat-2 half notes across the middle of the bar in 4/4.
+- **Mid-piece clef changes**: Automatically inserts treble/bass `<clef>` changes on sustained high left-hand or low right-hand passages (≥ 2 consecutive bars) to avoid dense ledger lines.
+- **Expressive markings**: Optional chord symbols (`<harmony>` via `--chords`), sustain pedal (`<pedal>` via `--pedal`), phrase-level `<dynamics>` when velocity range spans ≥ 20 MIDI units, and `<staccato/>` on detached short attacks.
+
+## 7. Polyphonic automatic verification and correction (`scoreflow/correct.py`)
+
+Because `compare.py` uses a monophonic YIN pitch tracker, polyphonic recordings (such as piano) require multi-pitch verification before applying automatic edits:
+
+- `compare_polyphonic_audio` synthesizes the generated MusicXML score via `compare.render_score` + `compare.synthesize`, computes aligned 84-bin semitone (C1–B7) log-magnitude spectrograms and 12-bin chromagrams for both original recording and rendered score, and evaluates semitone cosine similarity, chroma cosine similarity, per-note fundamental+overtone support, octave dominance, and residual missing-note energy.
+- `refine_score` (`python -m scoreflow refine AUDIO PERFORMANCE`) runs iterative candidate corrections (octave repair, unsupported phantom pruning, strong missing-fundamental recovery), re-scoring and re-rendering each candidate and retaining changes **only** when they strictly improve the independent polyphonic verification score against the untouched original recording.
+- Every iteration is saved in an immutable `revision-NNN/` directory alongside `history.json` and `correction-report.md`; `python -m scoreflow rollback REFINE_DIR --to revision-000` restores any earlier revision without deleting later work.
+
+## 8. Web review and correction workflow (`scoreflow/web/`)
+
+The stdlib-only local browser UI exposes per-note confidence cues on the piano roll and note table, immutable manual note editing (`POST /api/runs/<name>/<pass>/edit`, writing a brand-new `pass-NNN` while preserving originals byte-for-byte), uncertain measure badges (`measure_confidence`), one-click alternative tempo interpretation buttons (`tempo_candidates`), Web Audio measure-range looping alongside original recording playback, piano mode / chord symbol / pedal controls, and one-click polyphonic auto-refinement with live progress and before-and-after verification reports.

@@ -7,7 +7,7 @@ const HEIGHT = 340, STRIP = 34;
 const NAMES = ["C", "C♯", "D", "E♭", "E", "F", "F♯", "G", "A♭", "A", "B♭", "B"];
 export const pitchName = (pitch) => `${NAMES[Math.round(pitch) % 12]}${Math.floor(Math.round(pitch) / 12) - 1}`;
 
-export function roll(rows, tracks, length, signal, onSeek) {
+export function roll(rows, tracks, length, signal, onSeek, onSelect = null) {
   const drums = new Set(tracks.filter((t) => t.is_drum).map((t) => t.track));
   const hidden = new Set();
   const names = new Map(tracks.map((t) => [t.track, t.part]));
@@ -16,7 +16,7 @@ export function roll(rows, tracks, length, signal, onSeek) {
   const high = pitched.reduce((a, b) => Math.max(a, b), 0) + 2;
   const canvas = el("canvas", { class: "roll", role: "img",
     "aria-label": `Piano roll of ${rows.length} notes. The table below lists the same notes.` });
-  const told = el("p", { class: "told", "aria-live": "off" }, "Point at a note to see it. Click to play from there.");
+  const told = el("p", { class: "told", "aria-live": "off" }, "Point at a note to see it. Click to play or select it for editing.");
   const place = el("input", { type: "range", min: 0, max: 1000, value: 0, "aria-label": "Position in the recording" });
   let zoom = Math.max(1, length / 30), cursor = null;
   const span = () => length / zoom;
@@ -48,12 +48,27 @@ export function roll(rows, tracks, length, signal, onSeek) {
       c.fillStyle = "#3f4c60";
       c.fillText(clock(t), (t - from) * per + 3, 12);
     }
-    for (const [, track, a, b, pitch] of rows) {
+    for (const [, track, a, b, pitch, , rawConf] of rows) {
       if (b < from || a > from + span() || hidden.has(track)) continue;
+      const conf = typeof rawConf === "number" ? Math.min(1, Math.max(0, rawConf)) : 1;
+      c.globalAlpha = 0.38 + 0.62 * conf;
       c.fillStyle = COLOURS[track % COLOURS.length];
-      if (drums.has(track)) c.fillRect((a - from) * per, body + 8 + (pitch % 5) * 4, 2, 6);
-      else c.fillRect((a - from) * per, top(pitch) + step * 0.1, Math.max(2, (b - a) * per - 1), Math.max(2, step * 0.8));
+      if (drums.has(track)) {
+        c.fillRect((a - from) * per, body + 8 + (pitch % 5) * 4, 2, 6);
+      } else {
+        const x = (a - from) * per, y = top(pitch) + step * 0.1;
+        const w = Math.max(2, (b - a) * per - 1), h = Math.max(2, step * 0.8);
+        c.fillRect(x, y, w, h);
+        if (conf < 0.70) {
+          c.globalAlpha = 1;
+          c.strokeStyle = "#b85c00";
+          c.lineWidth = 1.5;
+          c.strokeRect(x, y, w, h);
+          c.lineWidth = 1;
+        }
+      }
     }
+    c.globalAlpha = 1;
     if (cursor !== null) {
       c.strokeStyle = "#14213a";
       c.lineWidth = 2;
@@ -62,17 +77,28 @@ export function roll(rows, tracks, length, signal, onSeek) {
   }
 
   const timeAt = (event) => start() + event.offsetX / canvas.clientWidth * span();
-  canvas.addEventListener("pointermove", (event) => {
+  const findAt = (event) => {
     const time = timeAt(event), pitch = high - event.offsetY / step + 0.5;
     const drum = event.offsetY > body;
-    const found = rows.find(([, track, a, b, p]) => !hidden.has(track) && drums.has(track) === drum &&
-      time >= a - 0.02 && time <= Math.max(b, a + 0.08) && (drum || Math.abs(p - pitch + 0.5) <= 0.8));
+    return {
+      drum,
+      found: rows.find(([, track, a, b, p]) => !hidden.has(track) && drums.has(track) === drum &&
+        time >= a - 0.02 && time <= Math.max(b, a + 0.08) && (drum || Math.abs(p - pitch + 0.5) <= 0.8)),
+    };
+  };
+  canvas.addEventListener("pointermove", (event) => {
+    const { drum, found } = findAt(event);
     if (found) {
+      const conf = typeof found[6] === "number" ? `, confidence ${Math.round(found[6] * 100)}%` : "";
       told.textContent = `Note ${found[0]}: ${drum ? "percussion" : pitchName(found[4])}, ${names.get(found[1])}, ` +
-        `${found[2].toFixed(2)} to ${found[3].toFixed(2)} s, velocity ${found[5]}`;
+        `${found[2].toFixed(2)} to ${found[3].toFixed(2)} s, velocity ${found[5]}${conf}`;
     }
   });
-  canvas.addEventListener("click", (event) => onSeek(Math.max(0, timeAt(event))));
+  canvas.addEventListener("click", (event) => {
+    const { found } = findAt(event);
+    if (found && onSelect) onSelect(found);
+    onSeek(Math.max(0, timeAt(event)));
+  });
 
   function setZoom(factor) {
     const middle = start() + span() / 2;

@@ -157,6 +157,7 @@ def score(form, find, settings):
         tempo=choice(form, "tempo", ("auto", "steady", "follow"), "tempo choice"),
         beat_tracker=choice(form, "beat_tracker", ("auto", "dsp", "beat-this", "midi"), "beat tracker"),
         quantizer=choice(form, "quantizer", ("context", "legacy"), "quantizer"),
+        piano_mode=choice(form, "piano_mode", ("faithful", "balanced", "simplified"), "piano mode"),
         grid=choice(form, "grid", ("auto", "1", "1/2", "1/4", "1/8", "1/3"), "grid"),
         title=text(form, "title"),
         audio=find(form["audio"]) if form.get("audio") else None,
@@ -164,7 +165,24 @@ def score(form, find, settings):
         engrave_timeout=number(form, "engrave_timeout", "PDF time limit"),
         musescore=settings.get("musescore") if engrave == "pdf" else None)
     return ["score", find(form.get("performance")), *options(**values),
-            *(["--reduce"] if form.get("reduce") is True else [])]
+            *(["--reduce"] if form.get("reduce") is True else []),
+            *(["--chords"] if form.get("chords") is True else []),
+            *(["--pedal"] if form.get("pedal") is True else [])]
+
+
+def refine(form, find, settings):
+    values = dict(
+        qpm=number(form, "qpm", "Tempo"),
+        phase_s=number(form, "phase_s", "First downbeat"),
+        meter=choice(form, "meter", METERS, "meter"),
+        key=choice(form, "key", KEYS, "key"),
+        piano_mode=choice(form, "piano_mode", ("faithful", "balanced", "simplified"), "piano mode"),
+        max_iterations=number(form, "max_iterations", "Iterations"),
+        min_improvement=number(form, "min_improvement", "Minimum improvement"),
+    )
+    return ["refine", find(form.get("audio")), find(form.get("performance")), *options(**values),
+            *(["--chords"] if form.get("chords") is True else []),
+            *(["--pedal"] if form.get("pedal") is True else [])]
 
 
 def evaluate(form, find, settings):
@@ -189,8 +207,8 @@ def engrave(form, find, settings):
     return ["engrave", find(form.get("score")), *options(musescore=settings.get("musescore"))]
 
 
-BUILD = {"transcribe": transcribe, "score": score, "evaluate": evaluate, "benchmark": benchmark,
-         "compare-scores": compare_scores, "engrave": engrave}
+BUILD = {"transcribe": transcribe, "score": score, "refine": refine, "evaluate": evaluate,
+         "benchmark": benchmark, "compare-scores": compare_scores, "engrave": engrave}
 
 
 def display(argv):
